@@ -28,7 +28,6 @@ import { IntegrationsTab } from "@/components/settings/integrations-tab";
 import { ApiKeysTab } from "@/components/settings/api-keys-tab";
 import { CostSplittingTab } from "@/components/settings/cost-splitting-tab";
 import { MembershipsTab } from "@/components/settings/memberships-tab";
-import { EnterpriseUpsell } from "@/components/settings/enterprise-upsell";
 import { OrganizationSecurityTab } from "@/components/settings/organization-security-tab";
 
 type SettingsSearch = {
@@ -151,9 +150,7 @@ function SettingsPage() {
               {active === "groups" && <GroupsTab />}
               {active === "currencies" && <CurrencyTypesTab />}
               {active === "integrations" && <IntegrationsTab />}
-              {/* Not in the rail without Enterprise, but still reachable by deep link, so it
-                  answers with the offer rather than an empty pane. */}
-              {active === "api-keys" && (enterprise ? <ApiKeysTab /> : <EnterpriseUpsell />)}
+              {active === "api-keys" && <ApiKeysTab />}
             </>
           )}
         </div>

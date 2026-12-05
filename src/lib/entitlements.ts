@@ -35,28 +35,3 @@ export function planOf(organization?: Organization | null): Plan {
 export function orgCan(organization: Organization | null | undefined, capability: Capability): boolean {
   return CAPABILITIES[planOf(organization)].includes(capability);
 }
-
-/**
- * Where an admin is sent to ask for a plan they do not have.
- *
- * The marketing contact form rather than a mailto: it is the same destination the
- * pricing page and the API documentation point at, and it cannot bounce.
- */
-export const ENTERPRISE_CONTACT_URL = "https://www.aerscheduler.com/contact";
-
-/** What Enterprise includes, in the order the marketing site lists them. */
-export const ENTERPRISE_FEATURES: { title: string; body: string; soon?: boolean }[] = [
-  {
-    title: "Custom integrations",
-    body: "We build the connection to the system you already run, rather than leaving you to it.",
-  },
-  {
-    title: "Training for your team",
-    body: "Onboarding sessions for your instructors, dispatchers and office staff.",
-  },
-  {
-    title: "Dedicated support",
-    body: "A named contact, and a support channel that is not a shared inbox.",
-  },
-  { title: "Single sign-on", body: "SAML and SCIM provisioning.", soon: true },
-];

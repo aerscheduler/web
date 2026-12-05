@@ -40,11 +40,14 @@ function OAuthAuthorizePage() {
   const navigate = useNavigate();
   const { organization, organizations } = useAuth();
 
-  // Keep it for the sign-up detour, and read it back when we return without it in the URL.
-  const request = useMemo(() => {
-    if (fromUrl) savePendingOAuth(fromUrl);
-    return fromUrl ?? pendingOAuthRequest();
-  }, [fromUrl]);
+  // Read back the parked request when we return without it in the URL. It is parked ONLY
+  // when a signed-out person chooses to sign up or sign in below, never just because this
+  // page was opened: otherwise any site could bounce a visitor through here and have them
+  // land on its consent page after their next sign-in (review, 2026-12-05).
+  const request = useMemo(() => fromUrl ?? pendingOAuthRequest(), [fromUrl]);
+  const park = () => {
+    if (request) savePendingOAuth(request);
+  };
 
   const signedIn = isAuthenticated();
   const unverified = signedIn && needsEmailVerification();
@@ -126,7 +129,7 @@ function OAuthAuthorizePage() {
         aside={
           <>
             <span className="hidden sm:inline">Have an account? </span>
-            <Link to="/login" search={{ redirect: "/oauth/authorize" }} className="font-medium text-foreground hover:text-primary">
+            <Link to="/login" search={{ redirect: "/oauth/authorize" }} onClick={park} className="font-medium text-foreground hover:text-primary">
               Sign in
             </Link>
           </>
@@ -139,10 +142,12 @@ function OAuthAuthorizePage() {
         </p>
         <div className="mt-8 space-y-3">
           <Button asChild size="lg" className={`w-full ${AUTH_CONTROL}`}>
-            <Link to="/signup">Create an account</Link>
+            <Link to="/signup" onClick={park}>
+              Create an account
+            </Link>
           </Button>
           <Button asChild variant="outline" size="lg" className={`w-full ${AUTH_CONTROL}`}>
-            <Link to="/login" search={{ redirect: "/oauth/authorize" }}>
+            <Link to="/login" search={{ redirect: "/oauth/authorize" }} onClick={park}>
               Sign in
             </Link>
           </Button>
@@ -198,7 +203,8 @@ function OAuthAuthorizePage() {
   return (
     <AuthShell>
       <h1 className="text-[28px] font-semibold tracking-tight sm:text-[32px]">Connect {appName} to AerScheduler</h1>
-      <p className="mt-2 text-[15px] leading-relaxed text-muted-foreground">
+      <Destination host={details.data?.redirectHost ?? null} />
+      <p className="mt-4 text-[15px] leading-relaxed text-muted-foreground">
         {appName} will be able to do what you can do in {orgName}, with your roles: read and change the schedule, aircraft,
         maintenance, people and billing as far as your roles allow. It can't change your password, create API keys or delete
         your account.
@@ -244,6 +250,24 @@ function OAuthAuthorizePage() {
       </p>
       <AppClaimNote name={appName} host={details.data?.redirectHost ?? null} />
     </AuthShell>
+  );
+}
+
+/**
+ * Where approving sends the person, right under the heading. The app's name is its own claim
+ * (anyone can register an app called anything); the destination is not, so it is what to
+ * check. Every app here registered itself, hence "unverified".
+ */
+function Destination({ host }: { host: string | null }) {
+  return (
+    <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
+      <span className="rounded-full border border-border px-2 py-0.5 text-xs font-medium">Unverified app</span>
+      {host ? (
+        <span>
+          Sends you back to <span className="font-medium text-foreground">{host}</span>
+        </span>
+      ) : null}
+    </p>
   );
 }
 

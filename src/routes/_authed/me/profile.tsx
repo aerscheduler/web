@@ -23,6 +23,7 @@ import { AvailabilityEditor } from "@/components/me-account/availability-editor"
 import { StandbyPreferencesPanel } from "@/components/slot-offers/standby-preferences-panel";
 import { PaymentMethodsPanel } from "@/components/me-money/payment-methods-panel";
 import { LeaveOrganizationCard } from "@/components/me-account/leave-organization-card";
+import { ConnectedAppsCard } from "@/components/me-account/connected-apps-card";
 
 export const Route = createFileRoute("/_authed/me/profile")({
   // The active tab lives in the URL so it's deep-linkable (e.g. the Stripe
@@ -116,6 +117,7 @@ function ProfilePage() {
           {active === "security" && (
             <>
               <SecurityCard />
+              <ConnectedAppsCard />
               <LeaveOrganizationCard />
             </>
           )}

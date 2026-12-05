@@ -1,4 +1,5 @@
 import * as React from "react";
+import { pendingOAuthRequest } from "@/lib/oauth-pending";
 
 import { createFileRoute, redirect, useNavigate, Link } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
@@ -902,6 +903,11 @@ function OperationFlow({
   function finish() {
     clearOnboardingSticky();
     qc.clear();
+    //Signed up from an AI app (ChatGPT, Claude): back to approve it, which is why they came.
+    if (pendingOAuthRequest()) {
+      void navigate({ to: "/oauth/authorize" });
+      return;
+    }
     if (shop) {
       //Straight onto the job they just opened, with the walkthrough of what a job holds. A
       //shop that skipped the job lands on the job board, which is its home.

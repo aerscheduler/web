@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { toast } from "sonner";
+import { pendingOAuthRequest } from "./oauth-pending";
 import { apiRaw, beaconDemoExit, getToken, isTokenExpired, setToken } from "./api";
 import { identify, resetIdentity } from "./analytics";
 import { signInWithGoogle } from "./google";
@@ -230,9 +231,12 @@ export function needsEmailVerification(): boolean {
 }
 
 /** Where to send a user right after authenticating, based on the fresh session. */
-export function postLoginPath(): "/verify-email" | "/onboarding" | "/dashboard" | "/me" {
+export function postLoginPath(): "/verify-email" | "/onboarding" | "/dashboard" | "/me" | "/oauth/authorize" {
   if (needsEmailVerification()) return "/verify-email";
   if (!hasActiveOrg()) return "/onboarding";
+  // An AI app was waiting for this person to finish signing in or signing up
+  // (lib/oauth-pending.ts): take them back to approve it.
+  if (pendingOAuthRequest()) return "/oauth/authorize";
   return isStaffSync() ? "/dashboard" : "/me";
 }
 

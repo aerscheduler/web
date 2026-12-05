@@ -45,7 +45,7 @@ export const PROFILE_TABS: ProfileTabDef[] = [
     value: "security",
     label: "Security",
     icon: ShieldCheck,
-    keywords: ["password", "change password", "login", "credentials"],
+    keywords: ["password", "change password", "login", "credentials", "connected apps", "chatgpt", "claude", "ai", "mcp", "disconnect"],
   },
   {
     value: "calendar",

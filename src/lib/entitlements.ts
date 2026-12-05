@@ -20,8 +20,9 @@ export type Plan = (typeof PLANS)[number];
 /** One entry per thing the UI gates. Short on purpose, see the server's note. */
 export type Capability = "api";
 
+/** Every plan grants the API since 2026-12-05, when the MCP server shipped. */
 const CAPABILITIES: Record<Plan, readonly Capability[]> = {
-  standard: [],
+  standard: ["api"],
   enterprise: ["api"],
 };
 
@@ -45,10 +46,6 @@ export const ENTERPRISE_CONTACT_URL = "https://www.aerscheduler.com/contact";
 
 /** What Enterprise includes, in the order the marketing site lists them. */
 export const ENTERPRISE_FEATURES: { title: string; body: string; soon?: boolean }[] = [
-  {
-    title: "The AerScheduler API",
-    body: "Create API keys and drive your schedule, fleet and billing from your own software.",
-  },
   {
     title: "Custom integrations",
     body: "We build the connection to the system you already run, rather than leaving you to it.",

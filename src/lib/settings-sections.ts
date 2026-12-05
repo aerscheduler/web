@@ -141,9 +141,9 @@ export const SETTINGS_SECTIONS: { label: string; tabs: SettingsTab[] }[] = [
       {
         value: "api-keys",
         label: "API keys",
-        hint: "Keys for connecting your own software",
+        hint: "Keys for connecting your own software or agent",
         icon: KeyRound,
-        keywords: ["api", "token", "credential", "zapier", "developer", "enterprise"],
+        keywords: ["api", "token", "credential", "zapier", "developer", "mcp", "agent"],
         enterpriseOnly: true,
       },
     ],

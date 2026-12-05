@@ -39,6 +39,7 @@ import { Route as AuthedScheduleRouteImport } from './routes/_authed/schedule'
 import { Route as AuthedTrainingRouteImport } from './routes/_authed/training'
 import { Route as AuthCallbackRouteImport } from './routes/auth/callback'
 import { Route as BookConfirmRouteImport } from './routes/book.confirm'
+import { Route as OauthAuthorizeRouteImport } from './routes/oauth.authorize'
 import { Route as AuthedAircraftResourceIdRouteImport } from './routes/_authed/aircraft_.$resourceId'
 import { Route as AuthedDevBookingZoneBannerRouteImport } from './routes/_authed/dev.booking-zone-banner'
 import { Route as AuthedMeIndexRouteImport } from './routes/_authed/me/index'
@@ -223,6 +224,11 @@ const AuthCallbackRoute = AuthCallbackRouteImport.update({
 const BookConfirmRoute = BookConfirmRouteImport.update({
   id: '/book/confirm',
   path: '/book/confirm',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const OauthAuthorizeRoute = OauthAuthorizeRouteImport.update({
+  id: '/oauth/authorize',
+  path: '/oauth/authorize',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AuthedAircraftResourceIdRoute =
@@ -441,6 +447,7 @@ export interface FileRoutesByFullPath {
   '/training': typeof AuthedTrainingRoute
   '/auth/callback': typeof AuthCallbackRoute
   '/book/confirm': typeof BookConfirmRoute
+  '/oauth/authorize': typeof OauthAuthorizeRoute
   '/aircraft/$resourceId': typeof AuthedAircraftResourceIdRoute
   '/dev/booking-zone-banner': typeof AuthedDevBookingZoneBannerRoute
   '/me/availability': typeof AuthedMeAvailabilityRoute
@@ -506,6 +513,7 @@ export interface FileRoutesByTo {
   '/training': typeof AuthedTrainingRoute
   '/auth/callback': typeof AuthCallbackRoute
   '/book/confirm': typeof BookConfirmRoute
+  '/oauth/authorize': typeof OauthAuthorizeRoute
   '/aircraft/$resourceId': typeof AuthedAircraftResourceIdRoute
   '/dev/booking-zone-banner': typeof AuthedDevBookingZoneBannerRoute
   '/me/availability': typeof AuthedMeAvailabilityRoute
@@ -573,6 +581,7 @@ export interface FileRoutesById {
   '/_authed/training': typeof AuthedTrainingRoute
   '/auth/callback': typeof AuthCallbackRoute
   '/book/confirm': typeof BookConfirmRoute
+  '/oauth/authorize': typeof OauthAuthorizeRoute
   '/_authed/aircraft_/$resourceId': typeof AuthedAircraftResourceIdRoute
   '/_authed/dev/booking-zone-banner': typeof AuthedDevBookingZoneBannerRoute
   '/_authed/me/availability': typeof AuthedMeAvailabilityRoute
@@ -640,6 +649,7 @@ export interface FileRouteTypes {
     | '/training'
     | '/auth/callback'
     | '/book/confirm'
+    | '/oauth/authorize'
     | '/aircraft/$resourceId'
     | '/dev/booking-zone-banner'
     | '/me/availability'
@@ -705,6 +715,7 @@ export interface FileRouteTypes {
     | '/training'
     | '/auth/callback'
     | '/book/confirm'
+    | '/oauth/authorize'
     | '/aircraft/$resourceId'
     | '/dev/booking-zone-banner'
     | '/me/availability'
@@ -771,6 +782,7 @@ export interface FileRouteTypes {
     | '/_authed/training'
     | '/auth/callback'
     | '/book/confirm'
+    | '/oauth/authorize'
     | '/_authed/aircraft_/$resourceId'
     | '/_authed/dev/booking-zone-banner'
     | '/_authed/me/availability'
@@ -821,6 +833,7 @@ export interface RootRouteChildren {
   VerifyEmailRoute: typeof VerifyEmailRoute
   AuthCallbackRoute: typeof AuthCallbackRoute
   BookConfirmRoute: typeof BookConfirmRoute
+  OauthAuthorizeRoute: typeof OauthAuthorizeRoute
   BookOrgSlugOfferingSlugRoute: typeof BookOrgSlugOfferingSlugRoute
 }
 
@@ -1034,6 +1047,13 @@ declare module '@tanstack/react-router' {
       path: '/book/confirm'
       fullPath: '/book/confirm'
       preLoaderRoute: typeof BookConfirmRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/oauth/authorize': {
+      id: '/oauth/authorize'
+      path: '/oauth/authorize'
+      fullPath: '/oauth/authorize'
+      preLoaderRoute: typeof OauthAuthorizeRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_authed/aircraft_/$resourceId': {
@@ -1407,6 +1427,7 @@ const rootRouteChildren: RootRouteChildren = {
   VerifyEmailRoute: VerifyEmailRoute,
   AuthCallbackRoute: AuthCallbackRoute,
   BookConfirmRoute: BookConfirmRoute,
+  OauthAuthorizeRoute: OauthAuthorizeRoute,
   BookOrgSlugOfferingSlugRoute: BookOrgSlugOfferingSlugRoute,
 }
 export const routeTree = rootRouteImport

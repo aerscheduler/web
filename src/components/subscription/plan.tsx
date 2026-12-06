@@ -5,7 +5,6 @@ import { useAuth } from "@/lib/auth";
 import { ApiError } from "@/lib/api";
 import { useBillingPortal, usePlanes, useSubscription, useSubscriptionCheckout } from "@/features/queries";
 import {
-  TRIAL_DAYS,
   formatMonthly,
   formatUnitPrice,
   isOffPlan,
@@ -66,7 +65,7 @@ export function useSubStatus(): SubStatus | null {
 
 /**
  * Starts the subscription: asks the server to create a Stripe Checkout Session
- * (quantity = current fleet, 14-day trial) and redirects to Stripe's hosted page.
+ * (quantity = current fleet, the rest of the trial) and redirects to Stripe's hosted page.
  * On return, the `useSubscription` query reflects the new (trialing) subscription.
  */
 export function SubscribeButton({
@@ -225,7 +224,7 @@ export function PlanCard({ status }: { status: SubStatus }) {
         <div className="min-w-0 flex-1">
           <div className="font-medium">Your plan</div>
           <p className="mt-0.5 text-sm text-muted-foreground">
-            You're on a <span className="font-medium text-foreground">{TRIAL_DAYS}-day free trial</span>
+            You're on a <span className="font-medium text-foreground">free trial</span>
             {status.daysLeft > 0 ? `: ${status.daysLeft} day${status.daysLeft === 1 ? "" : "s"} left` : ""}. After
             that it's <span className="font-medium text-foreground">{price}/mo per aircraft</span> (sims &amp;
             rooms free).

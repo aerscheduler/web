@@ -1,6 +1,6 @@
 import { BadgeDollarSign, Check, Gift } from "lucide-react";
 import { useAuth } from "@/lib/auth";
-import { TRIAL_DAYS, formatFreeUntil, formatUnitPrice, type SubStatus } from "@/lib/subscription";
+import { formatFreeUntil, formatUnitPrice, type SubStatus } from "@/lib/subscription";
 import { ManageBillingButton, PriceBreakdown, SubscribeButton, useSubStatus } from "@/components/subscription/plan";
 import {
   Card,
@@ -75,7 +75,7 @@ function stateNote(status: SubStatus): string {
     case "card_required":
       return `Add a card to start your free trial. Nothing is charged today, and nothing at all if you cancel before ${until}.`;
     case "trial":
-      return `You won't be charged until ${until}: ${days} left in your ${TRIAL_DAYS}-day free trial.`;
+      return `You won't be charged until ${until}: ${days} left in your free trial.`;
     case "grace":
       return `AerScheduler is moving to per-aircraft pricing. Billing for your fleet starts ${until}. Add a card now to stay active, simulators and rooms remain free.`;
     case "courtesy":

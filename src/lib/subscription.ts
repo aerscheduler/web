@@ -20,7 +20,9 @@ import type { SubscriptionStatus, SubState } from "@/types/api";
 /** List price per aircraft per month, in cents. Display fallback only, for copy written
  *  before the server has answered; a school's real price comes back on the status. */
 export const PRICE_PER_AIRCRAFT_CENTS = 2000;
-export const TRIAL_DAYS = 14;
+/** A new school's free trial, matching the server's TRIAL_DAYS. Schools created before
+ *  2026-12-06 had 14 days, so copy shown to an existing school never states the length. */
+export const TRIAL_DAYS = 90;
 
 export type { SubState };
 

@@ -1302,8 +1302,8 @@ function OperationFlow({
 }
 
 /**
- * The card-required trial: add a card on Stripe's hosted Checkout, and the 14 days run in
- * Stripe from there, converting to paid by themselves when they end. No Skip, on purpose:
+ * The card-required trial: add a card on Stripe's hosted Checkout, and the trial runs in
+ * Stripe from there, converting to paid by itself when it ends. No Skip, on purpose:
  * the card IS the experiment (fewer trials, but ones that mean it), and the server blocks
  * a school without one anyway. See NEW_ORGS_REQUIRE_CARD in the server's billing-terms.
  *

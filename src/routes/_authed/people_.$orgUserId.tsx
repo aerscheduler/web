@@ -20,7 +20,7 @@ import { useCustomerFiles, useMember, useOrgLedgerSettings, useOwnedAircraft } f
 import { CustomerFilesCard } from "@/components/people/detail/customer-files";
 import { PersonApprovedAircraft } from "@/components/people/detail/person-approved-aircraft";
 import { useAuth } from "@/lib/auth";
-import { canOpenWorkOrders, canSeeShop, isAdmin, personViewAccess, type PersonViewAccess } from "@/lib/permissions";
+import { canOpenWorkOrders, canSeeShop, isAdmin, personViewAccess, seesMemberContacts, type PersonViewAccess } from "@/lib/permissions";
 import { TaxExemptionCard } from "@/components/people/detail/tax-exemption-card";
 import { PersonPermissions } from "@/components/people/detail/person-permissions";
 import { cn, formatDate } from "@/lib/utils";
@@ -392,8 +392,18 @@ function PersonBody({
         ) : (
           ou.grounded && (
             <div className="rounded-lg border border-[color-mix(in_oklch,var(--destructive)_30%,transparent)] bg-[color-mix(in_oklch,var(--destructive)_10%,transparent)] px-3.5 py-2.5 text-[13px] text-destructive">
-              <span className="font-medium">Grounded:</span>{" "}
-              {ou.groundedReason?.trim() || "No reason recorded."}
+              {/* A student or renter is sent no reason for anybody else's grounding, so "none
+                  recorded" would be untrue for them (lib/permissions seesMemberContacts). */}
+              {(() => {
+                const reason = ou.groundedReason?.trim() || (isSelf || seesMemberContacts(roles) ? "No reason recorded." : null);
+                return reason ? (
+                  <>
+                    <span className="font-medium">Grounded:</span> {reason}
+                  </>
+                ) : (
+                  <span className="font-medium">Grounded.</span>
+                );
+              })()}
             </div>
           )
         )}

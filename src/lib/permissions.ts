@@ -219,6 +219,13 @@ export const canSeeShop = (r: Role[]) => isStaff(r) || isTechnician(r);
 export const canOpenWorkOrders = (r: Role[]) => isAdmin(r) || isTechnician(r);
 
 export const canGroundMembers = isStaff;
+
+/**
+ * Who sees other members' emails and grounding reasons: every working role. A student or renter
+ * gets null for both (their own and their assigned instructors' emails excepted), so the UI must
+ * not read a missing reason as "none recorded". Server: utils/memberContactPrivacy.ts.
+ */
+export const seesMemberContacts = (r: Role[]) => isStaff(r) || isInstructor(r) || isTechnician(r);
 /** Create/edit/approve aircraft & facilities. Server: admin. */
 export const canManageResources = isAdmin;
 /**

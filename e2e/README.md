@@ -85,6 +85,7 @@ Defaults: `VITE_API_PROXY=http://127.0.0.1:5001`, Playwright starts Vite on
 | `e2e/billing/invoice-privacy-and-offline.spec.ts` | Calendar GET hides other people's rates/invoices; missing-invoice banner; Record check; wedged-approve toast |
 | `e2e/billing/ledger.spec.ts` | Ledger GET/auth/write contracts; `/me` Add funds + desk credit/refund/adjustment when mode is on |
 | `e2e/people/invite.spec.ts` | People + invite sheet |
+| `e2e/people/member-contact-privacy.spec.ts` | Students/renters get only their own email (plus a student's assigned instructors'), no other grounding reasons, no search by address; staff unchanged (API) |
 | `e2e/operations/hide-announcement.spec.ts` | Got it hides a notice from Home; board still lists it |
 | `e2e/operations/squawk-files.spec.ts` | Photos/PDFs on squawk create and notes: API fileNames, real local upload POST, hasAttachments, role gates, junk types, 6-file toast; student can open the write-up |
 | `e2e/operations/resource-papers.spec.ts` | Aircraft papers locker: owner upload, student read, staff-only hidden, fileUrls refused, dispatcher/tech/renter roles, cap, Papers tab, sim has no tab, `/me/book` Papers only for bookers, iPhone HEIC name + JPEG-in-HEIC rename |

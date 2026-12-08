@@ -2451,6 +2451,9 @@ export type QuickBooksSettings = {
   incomeItemId: string | null;
   incomeItemName: string | null;
   incomeItemMap: Partial<Record<QuickBooksLineCategory, { id: string; name: string }>>;
+  /** Where collected sales tax posts (an item that books to a liability). Null holds taxed invoices. */
+  salesTaxItemId: string | null;
+  salesTaxItemName: string | null;
   confirmedRealmId: string | null;
   companyConfirmed: boolean;
   booksOwnershipAnswer: QuickBooksBooksOwnership | null;
@@ -2511,6 +2514,26 @@ export function useQuickBooksItems(opts?: QueryOpts) {
   });
 }
 
+/** Items that may carry sales tax: their income account is a liability, never income. */
+export function useQuickBooksSalesTaxItems(opts?: QueryOpts) {
+  return useQuery({
+    queryKey: [...qboKey, "sales-tax-items"],
+    queryFn: () => api<QuickBooksItem[]>("/intuit/quickbooks/sales-tax-items"),
+    ...opts,
+  });
+}
+
+/** Create (or reuse) the "Sales Tax Collected" account and item in QuickBooks, and choose it. */
+export function useCreateQuickBooksSalesTaxItem() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => api<QuickBooksSettings>("/intuit/quickbooks/sales-tax-item", { method: "POST" }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: qboKey });
+    },
+  });
+}
+
 export function useQuickBooksAccounts(opts?: QueryOpts) {
   return useQuery({
     queryKey: [...qboKey, "accounts"],
@@ -2551,6 +2574,7 @@ export type QuickBooksSettingsPatch = {
   incomeItemId?: string | null;
   /** Category to item id; null or "" clears that override. */
   incomeItemMap?: Partial<Record<QuickBooksLineCategory, string | null>> | null;
+  salesTaxItemId?: string | null;
   depositAccountId?: string | null;
   deskDepositAccountId?: string | null;
   syncDeskPayments?: boolean | null;

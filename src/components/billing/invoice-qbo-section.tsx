@@ -82,8 +82,8 @@ export function InvoiceQuickBooksSection({ invoice }: { invoice: Invoice }) {
             ? "Paid before your QuickBooks start date, so it isn't posted."
             : invoice.refundedAt
               ? "Partly refunded, so it isn't posted: a receipt for the original amount would overstate income. Record it and the refund in QuickBooks by hand."
-              : (invoice.tax ?? 0) > 0
-                ? "Carries sales tax, which AerScheduler doesn't post. Record it in QuickBooks by hand."
+              : (invoice.tax ?? 0) > 0 && !settings.salesTaxItemId
+                ? "Carries sales tax. Choose where sales tax goes under QuickBooks, Settings, Sales tax, and it posts on its own."
                 : deskPaid && settings.syncDeskPayments !== true
                   ? "Paid at the front desk, and front-desk payments are set not to go to QuickBooks."
                   : !settings.enabled

@@ -35,6 +35,7 @@ import { QuickBooksOverviewPane } from "@/components/integrations/quickbooks/ove
 import { QuickBooksNeedsAttentionPane } from "@/components/integrations/quickbooks/attention";
 import { QuickBooksActivityPane } from "@/components/integrations/quickbooks/activity";
 import { QuickBooksAnswersPane } from "@/components/integrations/quickbooks/answers";
+import { QuickBooksSalesTaxCard } from "@/components/integrations/quickbooks/sales-tax";
 import { QuickBooksConnectionPane } from "@/components/integrations/quickbooks/connection";
 import { QBO_TABS, type QuickBooksTab } from "@/components/integrations/quickbooks/labels";
 
@@ -255,7 +256,10 @@ function OwnerPage({ tab, onTab }: { tab?: string; onTab: (tab: QuickBooksTab) =
           {active === "activity" && <QuickBooksActivityPane />}
           {active === "settings" && (
             <TableView.Body>
-              <QuickBooksAnswersPane row={row} onChange={(step) => setFlow({ open: true, only: step })} />
+              <div className="flex flex-col gap-3">
+                <QuickBooksAnswersPane row={row} onChange={(step) => setFlow({ open: true, only: step })} />
+                <QuickBooksSalesTaxCard row={row} />
+              </div>
             </TableView.Body>
           )}
           {active === "connection" && (

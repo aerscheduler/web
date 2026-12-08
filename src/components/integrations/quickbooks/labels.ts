@@ -81,7 +81,7 @@ export const STEP_LABELS: Record<QuickBooksSetupStep, string> = {
 
 export const BLOCK_REASON_LABELS: Record<string, string> = {
   refunded: "Partially refunded",
-  has_tax: "Carries sales tax",
+  has_tax: "No sales tax item chosen",
   zero_total: "Nothing collected",
   amount_mismatch: "Lines don't add up",
   negative_line: "Line with a negative amount",
@@ -105,9 +105,10 @@ export const BLOCK_REASON_LABELS: Record<string, string> = {
 export const PERSON_ONLY_REASONS = ["repaid_after_partial_refund", "dispute_won_closed"];
 
 /**
- * Problems no Retry can change: the refund, the sales tax or the $0 total is a fact of
- * the invoice, so it only ever re-blocks the same way. These are recorded by hand and
- * marked handled, so Retry isn't offered for them.
+ * Problems no Retry can change: the refund or the $0 total is a fact of the invoice, so it
+ * only ever re-blocks the same way. These are recorded by hand and marked handled, so Retry
+ * isn't offered for them. Sales tax is here too, but for another reason: choosing a sales
+ * tax item under Settings puts every one of them back in the queue by itself.
  */
 const RECORD_BY_HAND_REASONS = [...PERSON_ONLY_REASONS, "refunded", "has_tax", "zero_total"];
 

@@ -2207,6 +2207,11 @@ export interface RampOutInput {
   hobbsTimeOut?: number;
   tachTimeOut?: number;
   comments?: string[];
+  /**
+   * Re-submit after a 409 `METER_ANOMALY` (a reading nowhere near the aircraft's own, since
+   * 2026-12-07): the desk has looked and confirms it is real.
+   */
+  confirmMeterAnomaly?: boolean;
 }
 
 /**

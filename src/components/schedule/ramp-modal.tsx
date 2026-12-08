@@ -16,7 +16,7 @@ import { Label } from "@/components/ui/label";
 import { Moon } from "lucide-react";
 import { overnightBilling } from "@/lib/overnight-minimum";
 import { useTimeZone } from "@/lib/use-timezone";
-import type { RampInInput } from "@/types/api";
+import type { RampInInput, RampOutInput } from "@/types/api";
 
 type RampMode = "out" | "in";
 
@@ -211,8 +211,20 @@ export function RampModal({
    * form open with whatever was typed, rather than losing it.
    */
   async function submitRampIn(body: RampInInput): Promise<boolean> {
+    return submitWithAnomalyCheck((b) => rampIn.mutateAsync(b), body);
+  }
+
+  /** The same ask on the way out: a reading nowhere near the aircraft's own. */
+  async function submitRampOut(body: RampOutInput): Promise<boolean> {
+    return submitWithAnomalyCheck((b) => rampOut.mutateAsync(b), body);
+  }
+
+  async function submitWithAnomalyCheck<B extends { confirmMeterAnomaly?: boolean }>(
+    send: (body: B) => Promise<unknown>,
+    body: B
+  ): Promise<boolean> {
     try {
-      await rampIn.mutateAsync(body);
+      await send(body);
       return true;
     } catch (e) {
       const anomalies = meterAnomalyMessages(e);
@@ -229,7 +241,7 @@ export function RampModal({
         confirmLabel: "Confirm and continue",
       });
       if (!ok) return false;
-      await rampIn.mutateAsync({ ...body, confirmMeterAnomaly: true });
+      await send({ ...body, confirmMeterAnomaly: true });
       return true;
     }
   }
@@ -317,7 +329,8 @@ export function RampModal({
 
     if (mode === "out") {
       try {
-        await rampOut.mutateAsync({ hobbsTimeOut: toDeci(hobbsNum), tachTimeOut: toDeci(tachNum) });
+        const done = await submitRampOut({ hobbsTimeOut: toDeci(hobbsNum), tachTimeOut: toDeci(tachNum) });
+        if (!done) return;
         toast.success("Aircraft ramped out");
         onOpenChange(false);
       } catch (e) {

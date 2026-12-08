@@ -31,7 +31,12 @@ export const Route = createFileRoute("/oauth/authorize")({
 
 type Details = {
   client: { name: string; clientUri: string | null; logoUri: string | null };
+  /** The domain that published the app's details (a Client ID Metadata Document), or null
+   *  for an app that registered itself. */
+  publishedBy?: string | null;
   redirectHost: string | null;
+  /** Approving sends the code to a program on this computer (a loopback redirect). */
+  redirectIsLocal?: boolean;
   scope: string;
 };
 
@@ -152,7 +157,7 @@ function OAuthAuthorizePage() {
             </Link>
           </Button>
         </div>
-        <AppClaimNote name={appName} host={details.data?.redirectHost ?? null} />
+        <AppClaimNote name={appName} details={details.data} />
       </AuthShell>
     );
   }
@@ -203,7 +208,7 @@ function OAuthAuthorizePage() {
   return (
     <AuthShell>
       <h1 className="text-[28px] font-semibold tracking-tight sm:text-[32px]">Connect {appName} to AerScheduler</h1>
-      <Destination host={details.data?.redirectHost ?? null} />
+      <Destination details={details.data} />
       <p className="mt-4 text-[15px] leading-relaxed text-muted-foreground">
         {appName} will be able to do what you can do in {orgName}, with your roles: read and change the schedule, aircraft,
         maintenance, people and billing as far as your roles allow. It can't change your password, create API keys or delete
@@ -248,21 +253,28 @@ function OAuthAuthorizePage() {
         </Link>
         .
       </p>
-      <AppClaimNote name={appName} host={details.data?.redirectHost ?? null} />
+      <AppClaimNote name={appName} details={details.data} />
     </AuthShell>
   );
 }
 
 /**
- * Where approving sends the person, right under the heading. The app's name is its own claim
- * (anyone can register an app called anything); the destination is not, so it is what to
- * check. Every app here registered itself, hence "unverified".
+ * Who vouches for the app, and where approving sends the person, right under the heading.
+ * An app that registered itself could have called itself anything, hence "Unverified app".
+ * One that publishes its details on its own domain (VS Code at vscode.dev, Claude at
+ * claude.ai) shows that domain: its name is still its own words, but that domain put them
+ * there. The destination is what to check either way.
  */
-function Destination({ host }: { host: string | null }) {
+function Destination({ details }: { details?: Details }) {
+  const host = details?.redirectHost ?? null;
   return (
     <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
-      <span className="rounded-full border border-border px-2 py-0.5 text-xs font-medium">Unverified app</span>
-      {host ? (
+      <span className="rounded-full border border-border px-2 py-0.5 text-xs font-medium">
+        {details?.publishedBy ? `Published by ${details.publishedBy}` : "Unverified app"}
+      </span>
+      {details?.redirectIsLocal ? (
+        <span>Sends you back to an app on this computer</span>
+      ) : host ? (
         <span>
           Sends you back to <span className="font-medium text-foreground">{host}</span>
         </span>
@@ -271,12 +283,20 @@ function Destination({ host }: { host: string | null }) {
   );
 }
 
-/** The name is the app's own claim; say so, and say where approving sends the person. */
-function AppClaimNote({ name, host }: { name: string; host: string | null }) {
+/**
+ * Whose words the name is, and where approving sends the person. A loopback destination is
+ * a program on this computer, and any program can borrow a published app's identity and
+ * listen there, so that case asks the person to be sure they started it.
+ */
+function AppClaimNote({ name, details }: { name: string; details?: Details }) {
+  const host = details?.redirectHost ?? null;
+  const whose = details?.publishedBy ? `is the name published at ${details.publishedBy}.` : "is the name the app gave itself.";
   return (
     <p className="mt-6 text-xs leading-relaxed text-muted-foreground">
-      &ldquo;{name}&rdquo; is the name the app gave itself.{host ? ` Approving sends you back to ${host}.` : ""} Only connect apps
-      you started from yourself.
+      &ldquo;{name}&rdquo; {whose}
+      {details?.redirectIsLocal
+        ? " Approving sends you back to a program on this computer. Any program could use this name, so continue only if you started connecting from it just now."
+        : `${host ? ` Approving sends you back to ${host}.` : ""} Only connect apps you started from yourself.`}
     </p>
   );
 }

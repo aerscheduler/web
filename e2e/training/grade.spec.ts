@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect, type Page } from "@playwright/test";
 import { ACCOUNTS } from "../helpers/env";
 import { cleanupE2eReservations } from "../helpers/api";
 import { dismissCookieBanner } from "../helpers/reservation-form";
@@ -15,6 +15,19 @@ import {
   seedCourse,
   signRecord,
 } from "../helpers/training";
+
+/**
+ * The grade starts empty and Sign waits for the instructor to choose one (5bdecf4,
+ * 2026-10-18): a preset pass let a lesson be signed with a grade nobody picked.
+ */
+async function pickCloseOutGrade(page: Page, grade = "S") {
+  await page.locator('select[id^="grade-"]').selectOption(grade);
+}
+
+async function pickDialogGrade(page: Page, grade = "S") {
+  await page.getByRole("combobox").filter({ hasText: /Choose a grade/i }).click();
+  await page.getByRole("option", { name: grade, exact: true }).click();
+}
 
 test.describe("Training grading UI (instructor)", () => {
   test.use({ storageState: ".auth/instructor.json" });
@@ -38,6 +51,8 @@ test.describe("Training grading UI (instructor)", () => {
     await expect(page.getByRole("button", { name: /Save and sign/i })).toBeVisible();
     await expect(page.getByLabel(/When it was flown/i)).toBeVisible();
     await expect(page.getByLabel(/simulator hours/i)).toBeVisible();
+    await expect(page.getByRole("button", { name: /Save and sign/i })).toBeDisabled();
+    await pickDialogGrade(page);
     await page.locator("#lesson-date").fill("2026-08-15");
     const saveReq = page.waitForResponse(
       (r) =>
@@ -114,6 +129,8 @@ test.describe("Training grading UI (instructor)", () => {
         r.url().includes("/sign") &&
         r.request().method() === "POST",
     );
+    await expect(page.getByRole("button", { name: /Sign lesson/i })).toBeDisabled();
+    await pickCloseOutGrade(page);
     await page.getByRole("button", { name: /Sign lesson/i }).click();
     const saved = await saveReq;
     expect(saved.ok(), await saved.text()).toBeTruthy();
@@ -198,6 +215,7 @@ test.describe("Training grading UI (instructor)", () => {
         r.url().includes("/sign") &&
         r.request().method() === "POST",
     );
+    await pickCloseOutGrade(page);
     await page.getByRole("button", { name: /Sign lesson/i }).click();
     const extraSaved = await saveReq;
     expect(extraSaved.ok(), await extraSaved.text()).toBeTruthy();
@@ -281,6 +299,7 @@ test.describe("Training grading UI (instructor)", () => {
         r.url().includes("/sign") &&
         r.request().method() === "POST",
     );
+    await pickCloseOutGrade(page);
     await page.getByRole("button", { name: /Sign lesson/i }).click();
     const saved = await saveReq;
     expect(saved.ok(), await saved.text()).toBeTruthy();

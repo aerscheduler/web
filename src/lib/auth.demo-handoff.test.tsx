@@ -163,6 +163,31 @@ describe("signing in from a demo tab", () => {
     expect(identified.at(-1)?.email).toBe("owner@example.com");
   });
 
+  it("refreshing the session keeps the tab in the demo (a reload is not a sign-in)", async () => {
+    await enterDemo();
+    // The console re-reads /auth/ on every load and after settings saves. The server hands
+    // a demo token back unchanged; the client must store it where it came from.
+    vi.mocked(api.apiRaw).mockResolvedValueOnce({
+      auth: { accessToken: "demo-token" },
+      data: {
+        user: { id: 1, email: "fieldstone-owner@demo.aerscheduler.invalid", name: "Marisol" },
+        organization: { id: 552, name: "Fieldstone Aviation" },
+        organizations: [{ id: 552, name: "Fieldstone Aviation" }],
+      },
+    } as never);
+    await act(async () => {
+      await auth.rehydrate();
+    });
+
+    expect(isDemoTab()).toBe(true);
+    expect(window.sessionStorage.getItem("aer.demo.token")).toBe("demo-token");
+    expect(window.sessionStorage.getItem("aer.demo.meta")).toBeTruthy();
+    expect(auth.demo?.orgId).toBe(552);
+    // The sandbox is still this visitor's: nothing told the pool it was free.
+    expect(beacons).toHaveLength(0);
+    expect(window.localStorage.getItem("aer.token")).toBeNull();
+  });
+
   it("entering the demo does NOT clear it (applyDemo opts out of the handoff)", async () => {
     await enterDemo();
     // The demo writes its token, then calls the same apply(); if the handoff did not

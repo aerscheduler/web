@@ -509,7 +509,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!getToken()) return null;
     try {
       const env = await apiRaw<AuthEnvelope>("/auth/", {});
-      apply(env);
+      // A refresh of the SAME session, never a new sign-in. Without `demo`, apply() took the
+      // sign-in handoff in a demo tab: it handed the sandbox back to the pool, cleared the
+      // demo keys and wrote the token to localStorage, and that ran on every load (since
+      // 2026-10-18) and after many settings saves, so a reload ended the demo mid-visit.
+      apply(env, { demo: isDemoTab() });
       return env.data.user;
     } catch {
       /* token invalid, the route guard will redirect to /login */

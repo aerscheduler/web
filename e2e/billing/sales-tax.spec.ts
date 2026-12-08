@@ -203,16 +203,30 @@ test.describe("pricing a bill", () => {
 });
 
 test.describe("who may change it", () => {
-  test("an admin reads the settings but only the owner changes them", async ({ request }) => {
+  // Admins change sales tax as well as owners since server 29759f1 (2026-10-04).
+  test("an admin reads and changes the settings, a dispatcher cannot", async ({ request }) => {
     const admin = await tokenFor(request, ACCOUNTS.admin);
-    expect((await request.get(`${base()}/organizations/salesTax`, { headers: admin })).status()).toBe(200);
-    const write = await request.put(`${base()}/organizations/salesTax/rules`, { headers: admin, data: { rules: {} } });
-    expect(write.status()).toBe(403);
+    const settings = await request.get(`${base()}/organizations/salesTax`, { headers: admin });
+    expect(settings.status()).toBe(200);
+    const current = (await unwrap(settings)).rules ?? {};
+    // Put the rules back exactly as they are: the write is allowed, and changes nothing.
+    const write = await request.put(`${base()}/organizations/salesTax/rules`, { headers: admin, data: { rules: current } });
+    expect(write.status(), await write.text()).toBe(200);
     const add = await request.post(`${base()}/organizations/salesTax/rates`, {
       headers: admin,
+      data: { name: "E2E admin rate", ratePpm: 10000 },
+    });
+    expect(add.status(), await add.text()).toBe(201);
+    const added = await unwrap(add);
+    const archived = await request.post(`${base()}/organizations/salesTax/rates/${added.id}/archive`, { headers: admin });
+    expect(archived.status()).toBe(200);
+
+    const dispatcher = await tokenFor(request, ACCOUNTS.dispatcher);
+    const sneaky = await request.post(`${base()}/organizations/salesTax/rates`, {
+      headers: dispatcher,
       data: { name: "E2E sneaky", ratePpm: 10000 },
     });
-    expect(add.status()).toBe(403);
+    expect(sneaky.status()).toBe(403);
   });
 
   test("nobody below an admin can read the settings or anybody's exemption", async ({ request }) => {
@@ -290,13 +304,14 @@ test.describe("in the console", () => {
     expect(posted).toBe(false);
   });
 
-  test("an admin sees the settings but cannot change them", async ({ browser }) => {
+  // Admins change sales tax too since 29759f1 (2026-10-04); the console offers them Add rate.
+  test("an admin can add a rate in Settings, Sales tax", async ({ browser }) => {
     const ctx = await browser.newContext({ storageState: ".auth/admin.json" });
     const page = await ctx.newPage();
     try {
       await page.goto("/settings?tab=sales-tax");
-      await expect(page.getByText("Only the owner can change sales tax.")).toBeVisible({ timeout: 30_000 });
-      await expect(page.getByRole("button", { name: /Add rate/ })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: /Add rate/ })).toBeVisible({ timeout: 30_000 });
+      await expect(page.getByText("Only the owner can change sales tax.")).toHaveCount(0);
     } finally {
       await ctx.close();
     }

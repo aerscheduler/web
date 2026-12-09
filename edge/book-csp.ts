@@ -51,5 +51,16 @@ export async function handler(event: CfEvent): Promise<CfRequest | CfResponse> {
   ];
   response.headers["cache-control"] = [{ key: "Cache-Control", value: "private, no-store" }];
   response.headers["referrer-policy"] = [{ key: "Referrer-Policy", value: "no-referrer" }];
+  // The consent banner's country hint, as middleware.ts set it on every console
+  // document. The /book behaviours forward CloudFront-Viewer-Country for this.
+  const country = request.headers["cloudfront-viewer-country"]?.[0]?.value;
+  if (country && /^[A-Za-z]{2}$/.test(country)) {
+    response.headers["set-cookie"] = [
+      {
+        key: "Set-Cookie",
+        value: `aer_country=${country.toUpperCase()}; Path=/; Max-Age=3600; SameSite=Lax; Secure`,
+      },
+    ];
+  }
   return response;
 }

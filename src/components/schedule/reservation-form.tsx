@@ -15,6 +15,7 @@ import {
   useLocations,
   useMembers,
   useMyInstructionPartners,
+  useOrgUsers,
   usePendingInvitations,
   useRatings,
   useReservation,
@@ -112,7 +113,9 @@ import {
   resolveLocationId,
   resourceMatchesType,
   personnelProblemForType,
+  sideRequirementHint,
   validateTimeRange,
+  type PersonnelSide,
 } from "./reservation-shared";
 
 /** Resolve a member combobox value (org-user id) to that person's USER id. */
@@ -201,6 +204,8 @@ function PeopleOnSide({
   searchPlaceholder,
   emptyText,
   invalid,
+  error,
+  requirementHint,
   help,
 }: {
   /** Invited-not-joined rows, the way out when nobody can be chosen, and the line saying why. */
@@ -210,6 +215,10 @@ function PeopleOnSide({
   side: "students" | "renters";
   /** Marks the leading picker, the one a personnel error is always about. */
   invalid?: boolean;
+  /** Validation message shown right next to the picker. */
+  error?: string | null;
+  /** Requirement suffix for the label, e.g. "(required)" or "(optional)". */
+  requirementHint?: string;
   type: ReservationType;
   roster: OrganizationUser[] | undefined;
   primaryId: string;
@@ -232,9 +241,14 @@ function PeopleOnSide({
   return (
     <div className="space-y-1.5">
       <div className="flex items-baseline justify-between gap-2">
-        <Label>
+        <Label htmlFor={`res-primary-${side}`}>
           {max > 1 && chosen > 1 ? pluralLabel : label}
-          {!TYPE_REQUIREMENTS[type].requiresAll.includes(side) && " (optional)"}
+          {requirementHint ? (
+            <>
+              {" "}
+              <span className="font-normal text-muted-foreground">{requirementHint}</span>
+            </>
+          ) : null}
         </Label>
         {max > 1 && chosen > 1 && (
           <span className="text-xs text-muted-foreground">
@@ -263,6 +277,11 @@ function PeopleOnSide({
         searchPlaceholder={searchPlaceholder}
         emptyText={emptyText}
       />
+      {error && (
+        <p className="text-xs text-destructive" role="alert">
+          {error}
+        </p>
+      )}
       {help?.note && <p className="text-xs text-muted-foreground">{help.note}</p>}
 
       {extraIds.map((id, i) => (
@@ -622,6 +641,7 @@ export function ReservationForm({
   const squawksQ = useSquawks({ resolved: false }, { enabled: open && canSeeSquawks });
   const instructorsQ = useMembers({ instructor: true }, { enabled: open });
   const rentersQ = useMembers({ renter: true }, { enabled: open });
+  const orgUsersQ = useOrgUsers({ enabled: open && !isSelf && editing == null });
 
   /**
    * WHO THIS ORGANIZATION CAN PUT ON A BOOKING, and what to say when it can't.
@@ -804,6 +824,9 @@ export function ReservationForm({
    * visible to `form_validation_failed`. Set it in every branch that sets `error`.
    */
   const [errorField, setErrorField] = React.useState<string | null>(null);
+  const [failSeq, setFailSeq] = React.useState(0);
+  const resourceTouched = React.useRef(false);
+  const personnelTouched = React.useRef(false);
   /**
    * Set the message and the control it belongs to together, so they cannot drift apart.
    *
@@ -824,9 +847,23 @@ export function ReservationForm({
     setError(message);
     const control = field && document.getElementById(field) ? field : null;
     setErrorField(control);
+    setFailSeq((n) => n + 1);
     if (!control) toast.error(message);
     return undefined;
   }, []);
+
+  // Scroll the invalid field into view instantly (never smooth inside Radix dialogs)
+  // and focus it even if the user submits twice with the same invalid control.
+  React.useEffect(() => {
+    if (!errorField || failSeq === 0) return;
+    const frame = requestAnimationFrame(() => {
+      const el = document.getElementById(errorField);
+      if (!el) return;
+      el.scrollIntoView({ block: "center", behavior: "auto" });
+      el.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [failSeq, errorField]);
   //Repeat rule. Only ever sent on CREATE, editing one occurrence of a series is
   //an ordinary edit, and changing the rule itself isn't offered yet.
   // The job a maintenance booking holds (see maintenance-job-field.tsx). Only for the people
@@ -854,6 +891,7 @@ export function ReservationForm({
   // its aircraft in on open, and an effect cannot tell that from a choice (React's development
   // double run of effects made it clear the job on every edit).
   const pickResource = (next: string) => {
+    resourceTouched.current = true;
     if (next !== resourceId) setJobChoice((c) => (c.mode === "existing" ? { mode: "none" } : c));
     setResourceId(next);
   };
@@ -944,6 +982,7 @@ export function ReservationForm({
 
   const setDispatchInstructorId = React.useCallback(
     (id: string) => {
+      personnelTouched.current = true;
       setInstructorId(id);
       if (id && TYPE_REQUIREMENTS[type].exclusive.length > 0) {
         setStudentId("");
@@ -954,6 +993,7 @@ export function ReservationForm({
   );
   const setDispatchStudentId = React.useCallback(
     (id: string) => {
+      personnelTouched.current = true;
       setStudentId(id);
       if (id && TYPE_REQUIREMENTS[type].exclusive.length > 0) {
         setInstructorId("");
@@ -961,6 +1001,10 @@ export function ReservationForm({
     },
     [type]
   );
+  const setDispatchRenterId = React.useCallback((id: string) => {
+    personnelTouched.current = true;
+    setRenterId(id);
+  }, []);
 
   /**
    * The org users already spoken for on the OTHER sides of this booking, so no
@@ -1063,6 +1107,9 @@ export function ReservationForm({
       setError(null);
       setErrorField(null);
       setUnapprovedResource(null);
+      resourceTouched.current = false;
+      personnelTouched.current = false;
+      typeTouched.current = false;
 
       if (editing) {
         // Re-open the reservation exactly as it stands; the server revalidates
@@ -1221,6 +1268,234 @@ export function ReservationForm({
   //Which fleet request has to land before the picker means anything.
   const fleetQ = restrictToApproved ? approvedQ : resourcesQ;
 
+  // Preselect the aircraft when the org has exactly one bookable aircraft.
+  React.useEffect(() => {
+    if (!open || isEditing || fleetQ.isPending || resourceTouched.current || resourceId) return;
+    if (TYPE_REQUIREMENTS[type].resource !== "Aircraft") return;
+    const bookable = eligibleResources.filter(
+      (r) => type === "maintenance" || !groundedOf(r).grounded
+    );
+    if (bookable.length === 1) {
+      setResourceId(String(bookable[0].id));
+    }
+  }, [open, isEditing, fleetQ.isPending, resourceId, type, eligibleResources]);
+
+  // In a one-person school where the signed-in owner is the only person,
+  // preselect them on the side the current reservation type requires.
+  const soleOwnerId =
+    !isSelf &&
+    !isEditing &&
+    myOrgUserId != null &&
+    orgUsersQ.data?.length === 1 &&
+    orgUsersQ.data[0].id === myOrgUserId
+      ? String(myOrgUserId)
+      : null;
+
+  React.useEffect(() => {
+    if (!open || !soleOwnerId || !rostersLoaded || personnelTouched.current) return;
+    const req = TYPE_REQUIREMENTS[type];
+    const inRoster = (side: PeopleSide) =>
+      (rosterFor(side) ?? []).some((m) => String(m.id) === soleOwnerId);
+    const allowsInstructors = req.allows.includes("instructors");
+    const allowsStudents = req.allows.includes("students");
+    const allowsRenters = req.allows.includes("renters");
+    const hasInstructor = allowsInstructors && !!instructorId;
+    const hasStudent = allowsStudents && (!!studentId || extraStudentIds.some(Boolean));
+    const hasRenter = allowsRenters && (!!renterId || extraRenterIds.some(Boolean));
+    const ownerOnStudents =
+      allowsStudents && (studentId === soleOwnerId || extraStudentIds.includes(soleOwnerId));
+    const ownerOnRenters =
+      allowsRenters && (renterId === soleOwnerId || extraRenterIds.includes(soleOwnerId));
+    const ownerOnInstructors = allowsInstructors && instructorId === soleOwnerId;
+
+    if (
+      req.requiresAll.includes("renters") &&
+      !hasRenter &&
+      !ownerOnInstructors &&
+      !ownerOnStudents &&
+      inRoster("renters")
+    ) {
+      setRenterId(soleOwnerId);
+      return;
+    }
+    if (
+      req.requiresAll.includes("instructors") &&
+      !hasInstructor &&
+      !ownerOnStudents &&
+      !ownerOnRenters &&
+      inRoster("instructors")
+    ) {
+      setInstructorId(soleOwnerId);
+      return;
+    }
+    if (
+      req.requiresAll.includes("students") &&
+      !hasStudent &&
+      !ownerOnInstructors &&
+      !ownerOnRenters &&
+      inRoster("students")
+    ) {
+      setStudentId(soleOwnerId);
+      return;
+    }
+    if (req.requiresAny.length > 0) {
+      const anyFilled =
+        (req.requiresAny.includes("instructors") && hasInstructor) ||
+        (req.requiresAny.includes("students") && hasStudent) ||
+        (req.requiresAny.includes("renters") && hasRenter);
+      if (anyFilled) return;
+      for (const side of req.requiresAny) {
+        if (side === "instructors" && !ownerOnStudents && !ownerOnRenters && inRoster("instructors")) {
+          setInstructorId(soleOwnerId);
+          return;
+        }
+        if (side === "students" && !ownerOnInstructors && !ownerOnRenters && inRoster("students")) {
+          setStudentId(soleOwnerId);
+          return;
+        }
+        if (side === "renters" && !ownerOnInstructors && !ownerOnStudents && inRoster("renters")) {
+          setRenterId(soleOwnerId);
+          return;
+        }
+      }
+    }
+  }, [
+    open,
+    soleOwnerId,
+    rostersLoaded,
+    type,
+    instructorId,
+    studentId,
+    renterId,
+    extraStudentIds,
+    extraRenterIds,
+    instructorsQ.data,
+    studentsQ.data,
+    rentersQ.data,
+  ]);
+
+  const currentSideCounts = React.useMemo<Partial<Record<PersonnelSide, number>>>(
+    () => ({
+      instructors: effectiveInstructorId ? 1 : 0,
+      students: (effectiveStudentId ? 1 : 0) + extraStudentIds.filter(Boolean).length,
+      renters: (effectiveRenterId ? 1 : 0) + extraRenterIds.filter(Boolean).length,
+      guests: guestName.trim() || guestEmail.trim() ? 1 : 0,
+    }),
+    [
+      effectiveInstructorId,
+      effectiveStudentId,
+      extraStudentIds,
+      effectiveRenterId,
+      extraRenterIds,
+      guestName,
+      guestEmail,
+    ]
+  );
+
+  // Clear field errors immediately as soon as the rule is satisfied.
+  React.useEffect(() => {
+    if (!error || !errorField) return;
+    if (
+      errorField === "res-primary-instructors" ||
+      errorField === "res-primary-students" ||
+      errorField === "res-primary-renters" ||
+      errorField === "res-counterpart"
+    ) {
+      const req = TYPE_REQUIREMENTS[type];
+      const personnel: NonNullable<CreateReservationInput["personnel"]> = {};
+      const sideIds = (primary: string, extras: string[]) =>
+        [primary, ...extras].filter(Boolean).map((id) => ({ id: Number(id) }));
+      if (effectiveInstructorId && req.allows.includes("instructors")) {
+        personnel.instructors = [{ id: Number(effectiveInstructorId) }];
+      }
+      if (effectiveStudentId && req.allows.includes("students")) {
+        personnel.students = sideIds(effectiveStudentId, extraStudentIds);
+      }
+      if (effectiveRenterId && req.allows.includes("renters")) {
+        personnel.renters = sideIds(effectiveRenterId, extraRenterIds);
+      }
+      const problem = personnelProblemForType(type, personnel);
+      const problemControl = !problem?.side
+        ? null
+        : isSelf
+          ? counterpartSide === problem.side
+            ? "res-counterpart"
+            : null
+          : `res-primary-${problem.side}`;
+      // Clear this field's error as soon as THIS field's rule is satisfied or the
+      // underlying validation message changes (e.g. shared 0 -> 1 pilot, or self seat flip).
+      if (problem === null || problemControl !== errorField || problem.message !== error) {
+        setError(null);
+        setErrorField(null);
+      }
+      return;
+    }
+    if (
+      errorField === "res-resource" &&
+      (selectedResource != null || remoteLesson || !TYPE_REQUIREMENTS[type].resourceRequired)
+    ) {
+      setError(null);
+      setErrorField(null);
+      return;
+    }
+    if (errorField === "smart-date" && date) {
+      setError(null);
+      setErrorField(null);
+      return;
+    }
+    if (
+      (errorField === "smart-start" || errorField === "smart-end") &&
+      validateTimeRange(startAt, endAt) === null
+    ) {
+      setError(null);
+      setErrorField(null);
+      return;
+    }
+    if (errorField === "guest-name" && guestName.trim()) {
+      setError(null);
+      setErrorField(null);
+      return;
+    }
+    if (errorField === "guest-email" && /.+@.+\..+/.test(guestEmail.trim())) {
+      setError(null);
+      setErrorField(null);
+      return;
+    }
+    if (errorField === "package-price") {
+      const cents = parseMoneyInput(packageDollars);
+      const isRecurrenceConflict = error.toLowerCase().includes("repeating");
+      if (
+        collectionStyle !== "prepaid_fixed" ||
+        (isRecurrenceConflict && !recurrence.enabled) ||
+        (!recurrence.enabled && cents != null && cents >= PACKAGE_PRICE_MINIMUM_MINOR)
+      ) {
+        setError(null);
+        setErrorField(null);
+      }
+    }
+  }, [
+    error,
+    errorField,
+    type,
+    isSelf,
+    counterpartSide,
+    effectiveInstructorId,
+    effectiveStudentId,
+    effectiveRenterId,
+    extraStudentIds,
+    extraRenterIds,
+    selectedResource,
+    remoteLesson,
+    date,
+    startAt,
+    endAt,
+    guestName,
+    guestEmail,
+    collectionStyle,
+    recurrence.enabled,
+    packageDollars,
+  ]);
+
   // Switching type can strand a resource of the wrong kind in the picker's value.
   React.useEffect(() => {
     //Never while the fleet is still in flight. `eligibleResources` is empty until it
@@ -1236,6 +1511,9 @@ export function ReservationForm({
       if (restrictToApproved) {
         const name = (resourcesQ.data ?? []).find((r) => String(r.id) === resourceId);
         setUnapprovedResource(name ? resourceLabel(name).name : null);
+        // Do not silently auto-preselect another tail while telling the member they
+        // aren't checked out on the one they clicked.
+        resourceTouched.current = true;
       }
       setResourceId("");
     }
@@ -1576,6 +1854,7 @@ export function ReservationForm({
                 // making a claim that may no longer be true.
                 setError(null);
                 setErrorField(null);
+                personnelTouched.current = false;
                 setType(v as ReservationType);
                 typeTouched.current = true;
               }}
@@ -1610,6 +1889,11 @@ export function ReservationForm({
               searchPlaceholder="Search fleet…"
               emptyText={`No ${TYPE_REQUIREMENTS[type].resource.toLowerCase()}s set up.`}
             />
+            {error && errorField === "res-resource" && (
+              <p className="text-xs text-destructive" role="alert">
+                {error}
+              </p>
+            )}
             {unapprovedResource && (
               <p className="text-xs text-muted-foreground">
                 You're not checked out on {unapprovedResource}, pick one you're approved
@@ -1662,6 +1946,10 @@ export function ReservationForm({
                     setInstructorId("");
                     setStudentId("");
                     setExtraStudentIds([]);
+                    if (errorField === "res-counterpart") {
+                      setError(null);
+                      setErrorField(null);
+                    }
                   }}
                 >
                   {opt.label}
@@ -1724,6 +2012,14 @@ export function ReservationForm({
           excludeReservationId={editing?.id ?? null}
           locationId={bookingLocationId}
         />
+        {error &&
+          (errorField === "smart-date" ||
+            errorField === "smart-start" ||
+            errorField === "smart-end") && (
+            <p className="text-xs text-destructive" role="alert">
+              {error}
+            </p>
+          )}
 
         {isSelf && !editing ? (
           <NotifyIfOpens
@@ -1754,6 +2050,11 @@ export function ReservationForm({
                   placeholder="Jane Aviator"
                   autoComplete="off"
                 />
+                {error && errorField === "guest-name" && (
+                  <p className="text-xs text-destructive" role="alert">
+                    {error}
+                  </p>
+                )}
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="guest-email">Guest email</Label>
@@ -1766,6 +2067,11 @@ export function ReservationForm({
                   placeholder="jane@example.com"
                   autoComplete="off"
                 />
+                {error && errorField === "guest-email" && (
+                  <p className="text-xs text-destructive" role="alert">
+                    {error}
+                  </p>
+                )}
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="guest-phone">Guest phone (optional)</Label>
@@ -1822,10 +2128,11 @@ export function ReservationForm({
             {isSelf ? (
               counterpartSide && (
                 <div className="space-y-1.5">
-                  <Label>
-                    {counterpartSide === "instructors" ? "Instructor" : "Student"}
-                    {!TYPE_REQUIREMENTS[type].requiresAll.includes(counterpartSide) &&
-                      " (optional)"}
+                  <Label htmlFor="res-counterpart">
+                    {counterpartSide === "instructors" ? "Instructor" : "Student"}{" "}
+                    <span className="font-normal text-muted-foreground">
+                      {sideRequirementHint(type, counterpartSide, currentSideCounts)}
+                    </span>
                   </Label>
                   <Combobox
                     id="res-counterpart"
@@ -1847,6 +2154,11 @@ export function ReservationForm({
                     searchPlaceholder="Search…"
                     emptyText="Nobody found."
                   />
+                  {error && errorField === "res-counterpart" && (
+                    <p className="text-xs text-destructive" role="alert">
+                      {error}
+                    </p>
+                  )}
                 </div>
               )
             ) : null}
@@ -1861,10 +2173,11 @@ export function ReservationForm({
               const help = sideHelp("instructors", setDispatchInstructorId);
               return (
                 <div className="space-y-1.5">
-                  <Label>
-                    Instructor
-                    {!TYPE_REQUIREMENTS[type].requiresAll.includes("instructors") &&
-                      " (optional)"}
+                  <Label htmlFor="res-primary-instructors">
+                    Instructor{" "}
+                    <span className="font-normal text-muted-foreground">
+                      {sideRequirementHint(type, "instructors", currentSideCounts)}
+                    </span>
                   </Label>
                   <Combobox
                     id="res-primary-instructors"
@@ -1880,6 +2193,11 @@ export function ReservationForm({
                     emptyText={help.emptyText}
                     action={help.actions}
                   />
+                  {error && errorField === "res-primary-instructors" && (
+                    <p className="text-xs text-destructive" role="alert">
+                      {error}
+                    </p>
+                  )}
                   {help.note && <p className="text-xs text-muted-foreground">{help.note}</p>}
                 </div>
               );
@@ -1890,6 +2208,8 @@ export function ReservationForm({
                 pluralLabel="Students"
                 side="students"
                 invalid={errorField === "res-primary-students"}
+                error={errorField === "res-primary-students" ? error : null}
+                requirementHint={sideRequirementHint(type, "students", currentSideCounts)}
                 type={type}
                 roster={studentsQ.data}
                 primaryId={studentId}
@@ -1909,17 +2229,19 @@ export function ReservationForm({
                 pluralLabel="Renters"
                 side="renters"
                 invalid={errorField === "res-primary-renters"}
+                error={errorField === "res-primary-renters" ? error : null}
+                requirementHint={sideRequirementHint(type, "renters", currentSideCounts)}
                 type={type}
                 roster={rentersQ.data}
                 primaryId={renterId}
-                setPrimaryId={setRenterId}
+                setPrimaryId={setDispatchRenterId}
                 extraIds={extraRenterIds}
                 setExtraIds={setExtraRenterIds}
                 assignedElsewhere={assignedElsewhere("renters")}
                 takenOnSide={takenOnSide}
                 searchPlaceholder="Search renters…"
                 emptyText={emptySideText("renters")}
-                help={sideHelp("renters", setRenterId)}
+                help={sideHelp("renters", setDispatchRenterId)}
               />
             )}
             {/* THE RATE CARD, but only when the course has not already answered it.
@@ -2004,6 +2326,11 @@ export function ReservationForm({
                   value={packageDollars}
                   onChange={(e) => setPackageDollars(e.target.value)}
                 />
+                {error && errorField === "package-price" && (
+                  <p className="text-xs text-destructive" role="alert">
+                    {error}
+                  </p>
+                )}
                 <p className="text-xs text-muted-foreground">
                   Stripe invoices this amount when you save. The guest can pay any time,
                   including the day of. Instructors see Collect payment until it is paid.
@@ -2041,7 +2368,7 @@ export function ReservationForm({
           />
         </div>
 
-        {error && (
+        {error && !errorField && (
           <p className="text-sm text-destructive" role="alert">
             {error}
           </p>

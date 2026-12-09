@@ -95,12 +95,22 @@ function laneHeight(tracks: number) {
 
 type Row = { key: string; resource: Resource | null; items: Reservation[] };
 
+export type BoardFocusTarget = {
+  id: number;
+  start: string;
+  end: string;
+  resourceId: number | null;
+  seq: number;
+};
+
 /** Desktop resource-lane board: rows = resources, columns = hours of the day. */
 export function LaneGrid({
   day,
   resources,
   reservations,
   slotOfferHolds = [],
+  focusBooking,
+  onFocused,
   onView,
   onEdit,
   onCancel,
@@ -119,6 +129,10 @@ export function LaneGrid({
   slotOfferHolds?: SlotOfferHold[];
   /** School flying-day frame from booking policy. */
   flyingDayFrame?: FlyingDayFrame;
+  /** Newly created booking to scroll into view once rendered on this day. */
+  focusBooking?: BoardFocusTarget | null;
+  /** Called once the scroll into view has run so parents can clear stale targets. */
+  onFocused?: (seq: number) => void;
   onView: (r: Reservation) => void;
   onEdit?: (r: Reservation) => void;
   onCancel: (r: Reservation) => void;
@@ -199,7 +213,10 @@ export function LaneGrid({
   // fleet list doesn't know it. The board is a view-only mirror of the whole
   // org, so those still get drawn: they fall into the catch-all row rather than
   // disappearing with their lane.
-  const laneIds = new Set(resources.map((res) => res.id));
+  const laneIds = React.useMemo(
+    () => new Set(resources.map((res) => res.id)),
+    [resources]
+  );
   const offLane = [...byResource.entries()]
     .filter(([id]) => !laneIds.has(id))
     .flatMap(([, items]) => items);
@@ -246,6 +263,45 @@ export function LaneGrid({
   const isToday = dateKeyInZone(new Date(), tz.zone) === dayKey;
   const nowMin = isToday ? minutesInWindow(new Date().toISOString(), tz.zone, startHour, dayKey) : -1;
   const showNow = nowMin >= 0 && nowMin <= totalMin;
+
+  // Scroll a newly created booking into view once it appears on this day's board.
+  const lastScrolledSeq = React.useRef(0);
+  const onFocusedRef = React.useRef(onFocused);
+  onFocusedRef.current = onFocused;
+  React.useEffect(() => {
+    if (!focusBooking || focusBooking.seq === lastScrolledSeq.current) return;
+    if (dateKeyInZone(focusBooking.start, tz.zone) !== dayKey) return;
+    const matched = drawn.find((r) => r.id === focusBooking.id);
+    if (!matched) return;
+    const frame = requestAnimationFrame(() => {
+      const el = scrollRef.current;
+      if (!el) return;
+      lastScrolledSeq.current = focusBooking.seq;
+      const { leftPx, widthPx } = laneBlockGeometry(matched, tz.zone, startHour, totalMin, dayKey);
+      const visibleWidth = Math.max(0, el.clientWidth - LABEL_WIDTH);
+      const leadPad = Math.min(HOUR_WIDTH, Math.max(0, (visibleWidth - widthPx) / 2));
+      const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
+      el.scrollLeft = Math.max(0, Math.min(maxScroll, leftPx - leadPad));
+      const rowKey =
+        matched.resource?.id != null && laneIds.has(matched.resource.id)
+          ? `res-${matched.resource.id}`
+          : "other";
+      const rowEntry = laneRefs.current.get(rowKey);
+      if (rowEntry) {
+        const containerRect = el.getBoundingClientRect();
+        const rowRect = rowEntry.el.getBoundingClientRect();
+        const stickyHeaderHeight = 33;
+        const visibleTop = containerRect.top + stickyHeaderHeight;
+        if (rowRect.top < visibleTop) {
+          el.scrollTop = Math.max(0, el.scrollTop - (visibleTop - rowRect.top) - 8);
+        } else if (rowRect.bottom > containerRect.bottom) {
+          el.scrollTop += rowRect.bottom - containerRect.bottom + 8;
+        }
+      }
+      onFocusedRef.current?.(focusBooking.seq);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focusBooking, drawn, tz.zone, startHour, totalMin, dayKey, laneIds]);
 
   //The held block leaves an outline in its committed slot (rendered in place of itself, so
   //the lane keeps the same shape) and is redrawn floating over whichever lane the pointer is

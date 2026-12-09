@@ -4,7 +4,7 @@ import { pendingOAuthRequest } from "@/lib/oauth-pending";
 import { createFileRoute, redirect, useNavigate, Link } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight, CheckCircle2, Loader2 } from "lucide-react";
-import { isAuthenticated, needsEmailVerification, useAuth, isStaffSync, isAdminSync } from "@/lib/auth";
+import { isAuthenticated, needsEmailVerification, useAuth, isStaffSync, isAdminSync, isDemoSync } from "@/lib/auth";
 import {
   clearOnboardingSticky,
   readStickyStep,
@@ -15,11 +15,13 @@ import { AirportField, countryName, subdivisionOf } from "@/components/facilitie
 import { Combobox } from "@/components/combobox";
 import { DEVICE_TIME_ZONE, isValidTimeZone, timeZoneOptions } from "@/lib/timezone";
 import type { AirportMatch } from "@/types/api";
+import { addDays, startOfDay } from "date-fns";
 import {
   useConnectStripe,
   useCreateLocation,
   useCreatePlane,
   usePlanes,
+  useReservations,
   useSubscription,
   useSubscriptionCheckout,
   useUpdateLocation,
@@ -75,6 +77,9 @@ import { AircraftEmptyGraphic } from "@/components/empty-graphics/aircraft";
 import { LocationsEmptyGraphic } from "@/components/empty-graphics/locations";
 import { MaintenanceEmptyGraphic } from "@/components/empty-graphics/maintenance";
 import { CustomerAircraftStep, FirstJobStep, ShopRatesStep } from "@/components/onboarding/shop-steps";
+import { ReservationForm } from "@/components/schedule/reservation-form";
+import { civilDateInZone } from "@/lib/timezone";
+import { useTimeZone } from "@/lib/use-timezone";
 import { DocsHint } from "@/components/docs-hint";
 import { ChipQuestion, Field, MultiChipQuestion, Nav, Step } from "@/components/onboarding/wizard-parts";
 import {
@@ -82,7 +87,7 @@ import {
   useStandingPreferenceForm,
 } from "@/components/slot-offers/standby-forms";
 import { orgSlotOffersEnabled } from "@/lib/slot-offers-enabled";
-import { canStandBy } from "@/lib/permissions";
+import { canStandBy, isOwner } from "@/lib/permissions";
 import { PerPlanePricingNote } from "@/components/subscription/plan";
 import { TrialTerms } from "@/components/subscription/gate";
 import { subscriptionStatus } from "@/lib/subscription";
@@ -161,6 +166,11 @@ function Onboarding() {
   // asks when they fly and then sends them to book.
   if (persona === "student") return <StudentFlow onBack={() => setPersona(null)} />;
 
+  // Never let a public demo session enter the live onboarding wizard (avoids
+  // mutating demo org onboarding state, firing ad conversions, or hitting Stripe 403).
+  if (organization && isDemoSync()) {
+    return <AllSet name={organization.name} />;
+  }
   // Complete, and this tab is not mid-wizard. sticky 2 keeps billing; sticky 1
   // keeps aircraft after Back. A new tab has no sticky, so complete → AllSet.
   // `?restart=1` on the local dev server ignores that so the wizard can be walked
@@ -462,15 +472,10 @@ const SUBTYPES: {
  *
  * One flow rather than two, because after the type is chosen they differ only in
  * wording. The operation itself is type, name and home airport, then what to set
- * up first, then a tail, then optional billing, then product updates. The rest of
- * setup is a checklist on the dashboard, where it can be done in any order, by
- * any admin, on any day.
- *
- * There is deliberately no "book your first flight" step. It used to create a solo
- * reservation for the owner, which is a fiction at any operation where the owner
- * isn't the one flying, and it put a placeholder on a real schedule board that
- * somebody then had to cancel. Booking is the first item on the dashboard checklist
- * instead, pointing at the real form.
+ * up first, then a tail, then the first booking (reusing the real ReservationForm
+ * modal), then optional Stripe Connect only after a booking exists, then product tips.
+ * The rest of setup is a checklist on the dashboard, where it can be done in any order,
+ * by any admin, on any day.
  */
 function OperationFlow({
   persona,
@@ -482,7 +487,8 @@ function OperationFlow({
   /** Local `?restart=1`: start at type/name even though the org already exists. */
   replay?: boolean;
 }) {
-  const { user, organization, createOrganization, markOrgOnboardingComplete, rehydrate } = useAuth();
+  const { user, organization, roles, createOrganization, markOrgOnboardingComplete, rehydrate } = useAuth();
+  const canConnectBilling = isOwner(roles);
   const navigate = useNavigate();
   const qc = useQueryClient();
   const updateOrg = useUpdateOrganization();
@@ -499,13 +505,40 @@ function OperationFlow({
   //Set by the shop's aircraft and job steps, so the last screen can land on the job.
   const [shopAircraft, setShopAircraft] = React.useState<{ id: number; tail: string; hobbs: number; tach: number } | null>(null);
   const [firstJobId, setFirstJobId] = React.useState<number | null>(null);
+  //Set by the flying operation's aircraft and first-booking steps.
+  const [firstAircraft, setFirstAircraft] = React.useState<{ resourceId: number; tail: string } | null>(null);
+  const [firstBookingId, setFirstBookingId] = React.useState<number | null>(null);
   const who = user?.name?.trim().split(" ")[0];
   const attribution = React.useMemo(() => readAttribution(), []);
 
   //Whether the school still owes its card (card-required trial, no card yet). Only used to
-  //decide where Back from Connect lands; the card step reads the same answer itself.
+  //decide where Back lands; the card step reads the same answer itself.
   const subscription = useSubscription({ enabled: !!organization && !shop });
   const cardStillOwed = subscription.data?.state === "card_required";
+  const existingPlanes = usePlanes(undefined, { enabled: !!organization && !shop });
+  const onboardingWindow = React.useMemo(() => {
+    const now = new Date();
+    return {
+      from: startOfDay(addDays(now, -45)).toISOString(),
+      to: startOfDay(addDays(now, 60)).toISOString(),
+    };
+  }, []);
+  const existingBookings = useReservations(
+    onboardingWindow.from,
+    onboardingWindow.to,
+    undefined,
+    { enabled: !!organization && !shop }
+  );
+  const resolvedFirstBookingId =
+    firstBookingId ?? existingBookings.data?.[0]?.id ?? null;
+  const firstTail =
+    firstAircraft ??
+    (existingPlanes.data && existingPlanes.data.length > 0
+      ? {
+          resourceId: existingPlanes.data[0].id,
+          tail: existingPlanes.data[0].type?.plane?.tailNumber ?? "",
+        }
+      : null);
 
   const creating = React.useRef(false);
   const finishing = React.useRef(false);
@@ -514,7 +547,11 @@ function OperationFlow({
   const [step, setStep] = React.useState(() => {
     if (replay) return 0;
     const sticky = readStickyStep(organization?.id);
-    if (sticky) return sticky;
+    if (sticky) {
+      const clamped = Math.min(sticky, shop ? 4 : 5);
+      if (!shop && clamped === 4 && !isOwner(roles)) return 5;
+      return clamped;
+    }
     return organization ? 1 : 0;
   });
   const [orgPage, setOrgPage] = React.useState(0);
@@ -860,22 +897,46 @@ function OperationFlow({
     }
   }
 
+  const persistStep = React.useCallback(
+    (target: number) => {
+      if (replay) return;
+      writeStickyStep(organization?.id, target);
+    },
+    [replay, organization?.id]
+  );
+
   /** Aircraft is done or skipped. The card step decides for itself whether it is needed
    *  (it moves straight on for a school whose trial does not require one). */
   function toCard() {
-    writeStickyStep(organization?.id, 2);
+    persistStep(2);
     setStep(2);
   }
 
-  /** The trial is running (or never needed a card). Stripe Connect is optional. */
+  /** After the first aircraft (and trial card if owed): offer the first booking right away.
+   *  If they skipped adding an aircraft, skip straight to tips so Stripe never precedes booking. */
+  function toFirstBookingOrUpdates() {
+    if (firstAircraft || (existingPlanes.data?.length ?? 0) > 0) {
+      persistStep(3);
+      setStep(3);
+    } else {
+      toUpdates();
+    }
+  }
+
+  /** Stripe Connect is offered only after the first booking is on the board (owners only). */
   function toBilling() {
-    writeStickyStep(organization?.id, 3);
-    setStep(3);
+    if (!canConnectBilling) {
+      toUpdates();
+      return;
+    }
+    persistStep(4);
+    setStep(4);
   }
 
   function toUpdates() {
-    writeStickyStep(organization?.id, 4);
-    setStep(4);
+    const target = shop ? 4 : 5;
+    persistStep(target);
+    setStep(target);
   }
 
   async function finishUpdates() {
@@ -920,6 +981,10 @@ function OperationFlow({
       } else {
         void navigate({ to: "/maintenance", search: { view: "work-orders" } as never });
       }
+      return;
+    }
+    if (!shop && resolvedFirstBookingId != null && isStaffSync()) {
+      void navigate({ to: "/schedule", search: { reservation: resolvedFirstBookingId } as never });
       return;
     }
     void navigate({ to: isStaffSync() ? "/dashboard" : "/me" });
@@ -1237,36 +1302,62 @@ function OperationFlow({
           locationId={locationId}
           fallbackLocationName={airport.trim() || orgName.trim() || organization?.name || "Home"}
           rateOptional={owner}
+          alreadyHasAircraft={firstTail != null}
           onBack={() => {
             setOrgPage(skipType ? 0 : 1);
             setStep(0);
           }}
-          onSkip={toCard}
-          onCreated={toCard}
+          onSkip={() => {
+            setFirstAircraft(null);
+            toCard();
+          }}
+          onCreated={(resourceId, _locId, tail) => {
+            setFirstAircraft({ resourceId, tail });
+            toCard();
+          }}
         />
       )}
 
       {!shop && step === 2 && (
         <TrialCardStep
           onBack={() => {
-            writeStickyStep(organization?.id, 1);
+            persistStep(1);
             setStep(1);
           }}
-          onDone={toBilling}
+          onDone={toFirstBookingOrUpdates}
         />
       )}
 
       {!shop && step === 3 && (
-        <BillingStep
-          //Back past the card only when it is still owed. Once the trial is running the
-          //card step would just move them forward again, which reads as a broken Back.
-          onBack={() => setStep(cardStillOwed ? 2 : 1)}
+        <FirstBookingStep
+          aircraft={firstTail}
+          bookedId={resolvedFirstBookingId}
+          onBack={() => {
+            const target = cardStillOwed ? 2 : 1;
+            persistStep(target);
+            setStep(target);
+          }}
           onSkip={toUpdates}
-          onConnectLeaving={() => writeStickyStep(organization?.id, 4)}
+          onContinueAfterBooked={toBilling}
+          onBooked={(reservationId) => {
+            if (reservationId != null) setFirstBookingId(reservationId);
+            toBilling();
+          }}
         />
       )}
 
-      {step === 4 && (
+      {!shop && step === 4 && canConnectBilling && (
+        <BillingStep
+          onBack={() => {
+            persistStep(3);
+            setStep(3);
+          }}
+          onSkip={toUpdates}
+          onConnectLeaving={() => persistStep(5)}
+        />
+      )}
+
+      {step === (shop ? 4 : 5) && (
         <Step
           title="A few tips while you get going"
           sub={
@@ -1290,9 +1381,31 @@ function OperationFlow({
           </label>
 
           <Nav
-            onBack={() => setStep(shop ? (firstJobId != null ? 3 : 2) : 3)}
+            onBack={() => {
+              const target = shop
+                ? firstJobId != null
+                  ? 3
+                  : 2
+                : resolvedFirstBookingId != null
+                  ? canConnectBilling
+                    ? 4
+                    : 3
+                  : firstTail != null
+                    ? 3
+                    : cardStillOwed
+                      ? 2
+                      : 1;
+              persistStep(target);
+              setStep(target);
+            }}
             onNext={finishUpdates}
-            nextLabel={shop && firstJobId != null ? "Open the work order" : "Finish"}
+            nextLabel={
+              shop && firstJobId != null
+                ? "Open the work order"
+                : !shop && resolvedFirstBookingId != null
+                  ? "Open the schedule"
+                  : "Finish"
+            }
             busy={busy}
           />
         </Step>
@@ -1338,7 +1451,9 @@ function TrialCardStep({ onBack, onDone }: { onBack: () => void; onDone: () => v
   const owed = status?.state === "card_required";
 
   React.useEffect(() => {
-    if (!status || owed || advanced.current) return;
+    // Wait for `planes` to settle too so `toFirstBookingOrUpdates` sees the school's
+    // aircraft after a full reload (e.g. returning from Stripe Checkout with ?card=added).
+    if (!status || planes.isPending || owed || advanced.current) return;
     advanced.current = true;
     if (returned === "added") {
       track("trial_card_added", { channel: attributionChannel(), aircraft: status.planeCount });
@@ -1353,7 +1468,7 @@ function TrialCardStep({ onBack, onDone }: { onBack: () => void; onDone: () => v
       }
     }
     onDone();
-  }, [status, owed, returned, onDone, user?.email]);
+  }, [status, planes.isPending, owed, returned, onDone, user?.email]);
 
   //Back from Stripe with a card, but the status read raced it. Checkout creates the
   //subscription before it redirects, so a couple of re-reads settle it.
@@ -1387,7 +1502,7 @@ function TrialCardStep({ onBack, onDone }: { onBack: () => void; onDone: () => v
     }
   }
 
-  if (!status || !owed) {
+  if (!status || planes.isPending || !owed) {
     return (
       <Step title="Start your free trial">
         <p className="flex items-center gap-2 text-sm text-muted-foreground" data-testid="onboarding-trial-card-wait">
@@ -1425,15 +1540,87 @@ function TrialCardStep({ onBack, onDone }: { onBack: () => void; onDone: () => v
 }
 
 /**
- * Optional Stripe Connect, then out.
+ * Put the first flight on the schedule right after the first aircraft is added.
+ * Reuses the one real ReservationForm modal (never forked), with the new aircraft
+ * and lone owner preselected. Skipping goes straight past Stripe Connect so billing
+ * setup never precedes the first booking.
+ */
+function FirstBookingStep({
+  aircraft,
+  bookedId,
+  onBack,
+  onSkip,
+  onContinueAfterBooked,
+  onBooked,
+}: {
+  aircraft: { resourceId: number; tail: string } | null;
+  bookedId: number | null;
+  onBack: () => void;
+  onSkip: () => void;
+  onContinueAfterBooked: () => void;
+  onBooked: (reservationId: number | null) => void;
+}) {
+  const tz = useTimeZone();
+  const [open, setOpen] = React.useState(false);
+  const draft = React.useMemo(
+    () => ({
+      date: civilDateInZone(new Date(), tz.zone),
+      resourceId: aircraft?.resourceId,
+    }),
+    [tz.zone, aircraft?.resourceId]
+  );
+
+  function openForm() {
+    track("first_booking_prompt_opened", {
+      source: "onboarding",
+      channel: attributionChannel(),
+    });
+    setOpen(true);
+  }
+
+  return (
+    <div data-testid="onboarding-first-booking">
+      <Step
+        title={bookedId != null ? "Your first flight is booked" : "Book your first flight"}
+        sub={
+          bookedId != null
+            ? "Your flight is on the schedule. Continue to wrap up setup."
+            : aircraft?.tail
+              ? `${aircraft.tail} is ready on the schedule. Put a flight on the board now, or skip and book later from the calendar.`
+              : "Put a flight on the board now, or skip and book later from the calendar."
+        }
+      >
+        <Nav
+          onBack={onBack}
+          onNext={bookedId != null ? onContinueAfterBooked : openForm}
+          nextLabel={bookedId != null ? "Continue" : "Book your first flight"}
+          onSkip={bookedId != null ? undefined : onSkip}
+        />
+      </Step>
+
+      <ReservationForm
+        open={open}
+        onOpenChange={setOpen}
+        draft={draft}
+        presentation="modal"
+        onCreated={(created) => {
+          const id =
+            created?.id ??
+            (created as unknown as { reservations?: number[] })?.reservations?.[0] ??
+            null;
+          onBooked(id);
+        }}
+      />
+    </div>
+  );
+}
+
+/**
+ * Optional Stripe Connect, offered only after the first booking is created.
  *
  * Connect is what turns close-outs into money (invoices, card and ACH payments),
- * so it earns a place in the wizard. It does not earn the right to block anyone:
- * skip still continues, and the same item is waiting on the dashboard checklist.
- *
- * Note this is Connect (the school charging its members), not the per-aircraft
- * subscription (us charging the school). The trial runs regardless and is shown on
- * Settings → Plan.
+ * so it earns a place in the wizard once a flight is on the board. It stays
+ * reachable from the dashboard checklist whenever skipped.
  */
 function BillingStep({
   onBack,
@@ -1499,6 +1686,7 @@ function AircraftStep({
   onSkip,
   onBack,
   rateOptional = false,
+  alreadyHasAircraft = false,
 }: {
   title: string;
   sub: string;
@@ -1509,6 +1697,8 @@ function AircraftStep({
   onBack?: () => void;
   /** Private owners often do not bill hours. Default the rate to zero and prefer dry. */
   rateOptional?: boolean;
+  /** Avoid double-firing `first_aircraft_added` when clicking Back and adding a second tail. */
+  alreadyHasAircraft?: boolean;
 }) {
   const createPlane = useCreatePlane();
   const createLocation = useCreateLocation();
@@ -1614,18 +1804,21 @@ function AircraftStep({
         },
       });
       // Activation. A school with no aircraft never books anything and never pays, so
-      // this, not the signup, is the event a campaign should be judged on.
-      track("first_aircraft_added", {
-        prefilled: prefilledFromRegistry,
-        channel: attributionChannel(),
-        campaign: attributionSource() ?? null,
-        rate_basis: rateBasis,
-        bill_by_hobbs: billByHobbs,
-      });
-      // Reported to the ad platforms as `activated`, the same reasoning as the comment
-      // above: a signup that never adds an aircraft is not worth bidding for. Secondary
-      // in the Ads account, so it is observed rather than optimised toward.
-      trackAdConversion("activated");
+      // this, not the signup, is the event a campaign should be judged on. Fire only
+      // for the first aircraft so clicking Back and adding a second does not double-count.
+      if (!alreadyHasAircraft) {
+        track("first_aircraft_added", {
+          prefilled: prefilledFromRegistry,
+          channel: attributionChannel(),
+          campaign: attributionSource() ?? null,
+          rate_basis: rateBasis,
+          bill_by_hobbs: billByHobbs,
+        });
+        // Reported to the ad platforms as `activated`, the same reasoning as the comment
+        // above: a signup that never adds an aircraft is not worth bidding for. Secondary
+        // in the Ads account, so it is observed rather than optimised toward.
+        trackAdConversion("activated");
+      }
       toast.success(`${tail.trim().toUpperCase()} is on the schedule.`);
       onCreated(res.id, locId, tail.trim().toUpperCase());
     } catch (e) {

@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { personnelProblemForType, validatePersonnelForType } from "./reservation-shared";
+import {
+  personnelProblemForType,
+  sideRequirementForType,
+  sideRequirementHint,
+  validatePersonnelForType,
+} from "./reservation-shared";
 
 /**
  * The SIDE matters as much as the message.
@@ -119,5 +124,43 @@ describe("personnelProblemForType", () => {
       personnelProblemForType("shared", personnel)?.message
     );
     expect(validatePersonnelForType("dual", { instructors: people(1), students: people(1) })).toBeNull();
+  });
+});
+
+describe("sideRequirementForType and sideRequirementHint", () => {
+  it("marks solo sides as required (or the other) when empty instead of optional", () => {
+    expect(sideRequirementForType("solo", "instructors", {})).toBe("required_any");
+    expect(sideRequirementForType("solo", "students", {})).toBe("required_any");
+    expect(sideRequirementHint("solo", "instructors", {})).toBe("(required, or student)");
+    expect(sideRequirementHint("solo", "students", {})).toBe("(required, or instructor)");
+  });
+
+  it("marks solo chosen side as required", () => {
+    expect(sideRequirementForType("solo", "instructors", { instructors: 1 })).toBe("required");
+    expect(sideRequirementHint("solo", "instructors", { instructors: 1 })).toBe("(required)");
+  });
+
+  it("marks dual and rental required sides as required", () => {
+    expect(sideRequirementHint("dual", "instructors", {})).toBe("(required)");
+    expect(sideRequirementHint("dual", "students", {})).toBe("(required)");
+    expect(sideRequirementHint("rental", "renters", {})).toBe("(required)");
+  });
+
+  it("flips ground/sim counterpart to optional once one side is filled", () => {
+    expect(sideRequirementHint("ground", "instructors", {})).toBe("(required, or student)");
+    expect(sideRequirementHint("ground", "students", { instructors: 1 })).toBe("(optional)");
+    expect(sideRequirementHint("sim", "instructors", { students: 1 })).toBe("(optional)");
+  });
+
+  it("keeps guest instructor optional", () => {
+    expect(sideRequirementForType("guest", "instructors", {})).toBe("optional");
+    expect(sideRequirementHint("guest", "instructors", {})).toBe("(optional)");
+  });
+
+  it("marks shared sides accurately before and after 2 pilots are seated", () => {
+    expect(sideRequirementHint("shared", "students", {})).toBe("(required, 2+ pilots)");
+    expect(sideRequirementHint("shared", "renters", { students: 1 })).toBe("(required, 2+ pilots)");
+    expect(sideRequirementHint("shared", "students", { students: 2 })).toBe("(required)");
+    expect(sideRequirementHint("shared", "renters", { students: 2 })).toBe("(optional)");
   });
 });

@@ -60,12 +60,18 @@ async function signupFresh(page: Page, name: string) {
 /**
  * The card-required trial ended 2026-11-06 (server NEW_ORGS_REQUIRE_CARD = false). A new
  * school's free trial starts at signup, so the wizard passes over the card step on its own
- * and lands on billing. Asserted against the real `/subscription` answer, not just the
- * screen: a school still put on the card wall would read `card_required` there.
+ * (to first booking when an aircraft was added, or straight to tips when skipped).
  */
-async function passCardStep(page: Page) {
-  await expect(page.getByTestId("onboarding-billing")).toBeVisible({ timeout: 20_000 });
+async function passCardStep(page: Page, expected: "first-booking" | "tips") {
+  if (expected === "first-booking") {
+    await expect(page.getByTestId("onboarding-first-booking")).toBeVisible({ timeout: 20_000 });
+  } else {
+    await expect(page.getByRole("heading", { name: /tips while you get going/i })).toBeVisible({
+      timeout: 20_000,
+    });
+  }
   await expect(page.getByTestId("onboarding-trial-card")).toHaveCount(0);
+  await expect(page.getByTestId("onboarding-billing")).toHaveCount(0);
 
   const real = await page.evaluate(async () => {
     const token = localStorage.getItem("aer.token");
@@ -220,25 +226,16 @@ test.describe("Onboarding wizard", () => {
     await expect(page.getByRole("heading", { name: /What brings you to AerScheduler/i })).toHaveCount(0);
     await page.getByRole("button", { name: "Skip for now" }).click();
 
-    // No card asked for, and the school is not blocked (passCardStep reads the real status).
-    await passCardStep(page);
+    // No card asked for, no Stripe detour before a booking exists, straight to tips.
+    await passCardStep(page, "tips");
     await expect(page.getByTestId("start-trial-wall")).toHaveCount(0);
-
-    const billing = page.getByTestId("onboarding-billing");
-    await expect(billing).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Get paid when you close out" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Connect Stripe" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Skip for now" })).toBeVisible();
-    await expect(page.getByRole("button", { name: /Not now\. Go to the dashboard/i })).toHaveCount(0);
+    await expect(page.getByTestId("onboarding-billing")).toHaveCount(0);
     await expect(page.getByText(/Add your first aircraft/i)).toHaveCount(0);
-    await expect(page.getByRole("button", { name: /I'll do this later/i })).toHaveCount(0);
 
     await page.reload();
-    await expect(page.getByTestId("onboarding-billing")).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Get paid when you close out" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /tips while you get going/i })).toBeVisible();
     await expect(page.getByRole("heading", { name: /Add your first aircraft/i })).toHaveCount(0);
 
-    await page.getByRole("button", { name: "Skip for now" }).click();
     await finishWizard(page);
 
     await page.goto("/onboarding");
@@ -387,9 +384,9 @@ test.describe("Onboarding wizard", () => {
     await page.getByRole("option", { name: /^Tach$/i }).click();
     await page.getByRole("button", { name: "Add aircraft" }).click();
 
-    await passCardStep(page);
-    await expect(page.getByTestId("onboarding-billing")).toBeVisible({ timeout: 20_000 });
+    await passCardStep(page, "first-booking");
     await page.getByRole("button", { name: "Skip for now" }).click();
+    await expect(page.getByTestId("onboarding-billing")).toHaveCount(0);
 
     await finishWizard(page, { tips: false });
 
@@ -480,9 +477,7 @@ test.describe("Onboarding wizard", () => {
       timeout: 30_000,
     });
     await page.getByRole("button", { name: "Skip for now" }).click();
-    await passCardStep(page);
-    await expect(page.getByTestId("onboarding-billing")).toBeVisible();
-    await page.getByRole("button", { name: "Skip for now" }).click();
+    await passCardStep(page, "tips");
 
     await expect(page.getByRole("checkbox")).toBeChecked();
     await finishWizard(page);
@@ -548,9 +543,7 @@ test.describe("Onboarding wizard", () => {
       timeout: 30_000,
     });
     await page.getByRole("button", { name: "Skip for now" }).click();
-    await passCardStep(page);
-    await expect(page.getByTestId("onboarding-billing")).toBeVisible();
-    await page.getByRole("button", { name: "Skip for now" }).click();
+    await passCardStep(page, "tips");
     await finishWizard(page);
 
     const token = await bearerToken(page);

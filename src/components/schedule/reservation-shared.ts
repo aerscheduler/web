@@ -333,6 +333,57 @@ export function validatePersonnelForType(
   return personnelProblemForType(type, personnel)?.message ?? null;
 }
 
+export type SideRequirement = "required" | "required_any" | "optional";
+
+/**
+ * Whether a personnel side is required on its own, part of an unsatisfied
+ * "at least one of these" rule (e.g. Solo needs an instructor or a student),
+ * or genuinely optional for the current reservation type and picks.
+ */
+export function sideRequirementForType(
+  type: ReservationType,
+  side: PersonnelSide,
+  counts: Partial<Record<PersonnelSide, number>> = {}
+): SideRequirement {
+  const req = TYPE_REQUIREMENTS[type];
+  if (req.requiresAll.includes(side)) return "required";
+  if (req.minAcross && req.minAcross.sides.includes(side)) {
+    const total = req.minAcross.sides.reduce((n, s) => n + (counts[s] ?? 0), 0);
+    const onThisSide = counts[side] ?? 0;
+    const onOtherSides = total - onThisSide;
+    if (onOtherSides >= req.minAcross.count) return "optional";
+    if (total >= req.minAcross.count && onThisSide > 0) return "required";
+    return "required_any";
+  }
+  if (req.requiresAny.includes(side)) {
+    const otherFilled = req.requiresAny.some((s) => s !== side && (counts[s] ?? 0) > 0);
+    if (otherFilled) return "optional";
+    if ((counts[side] ?? 0) > 0) return "required";
+    return "required_any";
+  }
+  return "optional";
+}
+
+/** Label suffix describing whether a personnel side is required or optional. */
+export function sideRequirementHint(
+  type: ReservationType,
+  side: PersonnelSide,
+  counts: Partial<Record<PersonnelSide, number>> = {}
+): string {
+  const req = TYPE_REQUIREMENTS[type];
+  const state = sideRequirementForType(type, side, counts);
+  if (state === "optional") return "(optional)";
+  if (state === "required") return "(required)";
+  if (req.minAcross && req.minAcross.sides.includes(side)) {
+    return `(required, ${req.minAcross.count}+ pilots)`;
+  }
+  const others = req.requiresAny
+    .filter((s) => s !== side)
+    .map((s) => SIDE_LABEL[s].replace(/^an? /, ""));
+  if (others.length === 1) return `(required, or ${others[0]})`;
+  return "(required)";
+}
+
 /**
  * Resolve a booking's location: the chosen resource's own location, else the
  * org's first. Reads the nested `location` relation. `FK_locationId` is stripped

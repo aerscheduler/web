@@ -13,7 +13,8 @@ import { Link } from "@tanstack/react-router";
 import { ArrowRight, ChevronDown, MoreHorizontal, Sparkles, Undo2, X } from "lucide-react";
 import { useChecklist, resolveCopy, type ChecklistEntry } from "@/features/onboarding";
 import { flowFor } from "@/components/onboarding/flows";
-import type { OrgType } from "@/lib/onboarding-checklist";
+import { isShopOrg, type OrgType } from "@/lib/onboarding-checklist";
+import { track } from "@/lib/analytics";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -131,6 +132,14 @@ export function SetupChecklist({ className }: { className?: string }) {
       : also.slice(0, COLLAPSED_DEFAULT);
   const alsoHidden = collapseAlso ? also.length : Math.max(0, also.length - COLLAPSED_DEFAULT);
   const waived = state.entries.filter((e) => e.dismissed);
+  // Before a flying operation has booked its first flight, lead with that single clear
+  // next step instead of a discouraging "6% configured" bar, when the booking item is
+  // actually surfaced (not dismissed and not hidden under a non-scheduling track).
+  const needsFirstBooking =
+    !isShopOrg(state.orgType) &&
+    !state.hasReservations &&
+    outstanding.some((e) => e.item.id === "reservation") &&
+    (!hasTrack || leadSet.has("reservation"));
 
   return (
     // A photographic band rather than a card, borrowed from the marketing site's
@@ -163,15 +172,24 @@ export function SetupChecklist({ className }: { className?: string }) {
       <ChecklistScrim />
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">
-          <h2 className="text-[15px] font-semibold tracking-tight">Finish setting up</h2>
+          <h2 className="text-[15px] font-semibold tracking-tight">
+            {needsFirstBooking ? "Next: book your first flight" : "Finish setting up"}
+          </h2>
           <p className="mt-0.5 text-sm text-white/65" data-testid="setup-checklist-caption">
-            {state.trackCaption ?? "Each one makes the schedule, the money, or the paperwork work harder."}
+            {state.trackCaption ??
+              (needsFirstBooking
+                ? state.hasAircraft
+                  ? "Your aircraft is on the schedule. Put one flight on the board, then set up the rest as you need it."
+                  : "Add an aircraft and put your first flight on the board, then set up the rest as you need it."
+                : "Each one makes the schedule, the money, or the paperwork work harder.")}
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          <span className="text-sm font-medium tabular-nums text-white/70">
-            {state.percent}% configured
-          </span>
+          {!needsFirstBooking && (
+            <span className="text-sm font-medium tabular-nums text-white/70">
+              {state.percent}% configured
+            </span>
+          )}
           {/* Only ever holds undo. There is deliberately no "hide this for good":
               dismissing the items you don't want IS how the card goes away, and it
               retires itself once nothing outstanding is left. */}
@@ -202,12 +220,15 @@ export function SetupChecklist({ className }: { className?: string }) {
 
       {/* The default track is a light grey that vanishes on the photo, and the
           bar itself is brand blue against a blue-hour sky. White on a white
-          scrim is the only pair that holds at every crop. */}
-      <Progress
-        value={state.percent}
-        aria-label="Setup progress"
-        className="mt-4 h-1.5 bg-white/20 *:bg-white"
-      />
+          scrim is the only pair that holds at every crop. Hidden before the
+          first booking so a new school isn't greeted with a 6% bar. */}
+      {!needsFirstBooking && (
+        <Progress
+          value={state.percent}
+          aria-label="Setup progress"
+          className="mt-4 h-1.5 bg-white/20 *:bg-white"
+        />
+      )}
 
       {/* Only what's LEFT. A list of things you already did is a trophy cabinet, not a
           checklist, the percentage already says how far along you are. */}
@@ -375,7 +396,15 @@ function ItemCard({
           </Button>
         ) : (
           <Button asChild size="sm" variant="outline" className={ON_PHOTO_CTA}>
-            <Link to={item.to} search={item.search}>
+            <Link
+              to={item.to}
+              search={item.search}
+              onClick={
+                item.id === "reservation"
+                  ? () => track("first_booking_prompt_opened", { source: "dashboard_checklist" })
+                  : undefined
+              }
+            >
               {resolveCopy(item.cta, orgType)}
               <ArrowRight className="size-3.5" />
             </Link>
@@ -431,7 +460,17 @@ function ItemRow({
           </Button>
         ) : (
           <Button asChild size="sm" variant="outline">
-            <Link to={item.to} search={item.search}>
+            <Link
+              to={item.to}
+              search={item.search}
+              onClick={() => {
+                if (item.id === "reservation") {
+                  track("first_booking_prompt_opened", {
+                    source: "dashboard_checklist",
+                  });
+                }
+              }}
+            >
               {resolveCopy(item.cta, orgType)}
               <ArrowRight className="size-3.5" />
             </Link>

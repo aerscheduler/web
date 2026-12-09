@@ -45,6 +45,7 @@
  */
 
 import { hasConsent, isPublicGuestBookingPath, redactSensitiveUrl } from "./analytics";
+import { isDemoTab } from "./demo";
 
 /**
  * Ad platform ids, injected at build time.
@@ -260,7 +261,7 @@ export function trackAdConversion(
   name: AdConversion,
   opts?: { value?: number; currency?: string; transactionId?: string; email?: string }
 ): void {
-  if (typeof window === "undefined" || isPublicGuestBookingPath()) return;
+  if (typeof window === "undefined" || isPublicGuestBookingPath() || isDemoTab()) return;
   // A hard reload straight onto the Stripe success redirect can land here before either
   // loader has run, so make sure the Google tag exists before firing at it.
   startConsentMode();

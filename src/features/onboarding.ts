@@ -63,6 +63,10 @@ export type ChecklistState = {
   done: number;
   total: number;
   percent: number;
+  /** True once at least one reservation exists in the checklist window (derived, never stored). */
+  hasReservations: boolean;
+  /** True once at least one fleet aircraft exists (derived, never stored). */
+  hasAircraft: boolean;
   /** Copy explaining a campaign-driven ordering, when there is one. */
   trackCaption: string | null;
   /**
@@ -239,6 +243,8 @@ export function useChecklist(): ChecklistState {
     done: doneCount,
     total,
     percent,
+    hasReservations: preview.fresh ? false : facts.reservations > 0,
+    hasAircraft: preview.fresh ? false : facts.planes > 0,
     trackCaption: trackFor(source)?.caption ?? null,
     trackLeadIds,
     orgType,

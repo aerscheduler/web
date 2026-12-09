@@ -3,6 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import {
   endOfMonth,
   endOfWeek,
+  format,
   startOfMonth,
   startOfWeek,
 } from "date-fns";
@@ -45,7 +46,7 @@ import {
   useReservationGroups,
   type ReservationGroupBy,
 } from "@/components/schedule/reservation-list-table";
-import { LaneGrid } from "@/components/schedule/lane-grid";
+import { LaneGrid, type BoardFocusTarget } from "@/components/schedule/lane-grid";
 import { flyingDayFrameFromPolicy } from "@/components/schedule/hours";
 import { WeekTimeGrid } from "@/components/schedule/week-time-grid";
 import { MonthGrid } from "@/components/schedule/month-grid";
@@ -102,10 +103,12 @@ export const Route = createFileRoute("/_authed/schedule")({
   validateSearch: (s) => {
     const list = validateListSearch(s, [...FACET_KEYS]);
     const reservation = Number.parseInt(String(s.reservation ?? ""), 10);
+    const validReservation =
+      Number.isSafeInteger(reservation) && reservation > 0 && reservation <= 2147483647;
     const panel = typeof s.panel === "string" ? s.panel : undefined;
     return {
       ...list,
-      ...(Number.isFinite(reservation) ? { reservation } : {}),
+      ...(validReservation ? { reservation } : {}),
       ...(panel ? { panel } : {}),
     };
   },
@@ -465,6 +468,8 @@ function SchedulePage() {
   // Modal state.
   const [formOpen, setFormOpen] = React.useState(false);
   const [draft, setDraft] = React.useState<ReservationDraft>({ date: day });
+  const focusSeqRef = React.useRef(0);
+  const [focusBooking, setFocusBooking] = React.useState<BoardFocusTarget | null>(null);
   const [offersOpen, setOffersOpen] = React.useState(false);
   const [offerDetailId, setOfferDetailId] = React.useState<number | null>(null);
   const offerDetail = React.useMemo(
@@ -524,6 +529,71 @@ function SchedulePage() {
     setDraft(d);
     setFormOpen(true);
   };
+  const handleReservationCreated = React.useCallback(
+    (created: Reservation) => {
+      // Repeating bookings return { seriesId, reservations, occurrences } without start/id.
+      if (!created?.start || Number.isNaN(Date.parse(created.start))) return;
+      const bookingDay = civilDateInZone(new Date(created.start), tz.zone);
+      const bookingKey = format(bookingDay, "yyyy-MM-dd");
+      if (view === "day") {
+        if (bookingKey !== format(day, "yyyy-MM-dd")) setDay(bookingDay);
+      } else if (
+        bookingKey < format(rangeDays[0], "yyyy-MM-dd") ||
+        bookingKey > format(rangeDays[1], "yyyy-MM-dd")
+      ) {
+        setDay(bookingDay);
+      }
+      if (layout === "calendar" && view === "day" && created.id != null) {
+        setFocusBooking({
+          id: created.id,
+          start: created.start,
+          end: created.end,
+          resourceId: created.resource?.id ?? null,
+          seq: ++focusSeqRef.current,
+        });
+      }
+    },
+    [tz.zone, view, layout, day, rangeDays, setDay]
+  );
+
+  // Clear any pending scroll target when changing view or layout so it never replays later.
+  React.useEffect(() => {
+    setFocusBooking(null);
+  }, [view, layout]);
+
+  // Deep-linked booking on initial mount (e.g. from onboarding "Open the schedule"):
+  // jump to its day and scroll it into view once without hijacking normal block clicks.
+  const initialDeepLinkIdRef = React.useRef<number | null>(openReservationId ?? null);
+  React.useEffect(() => {
+    const targetId = initialDeepLinkIdRef.current;
+    if (
+      targetId == null ||
+      openReservationId !== targetId ||
+      !detail?.start ||
+      Number.isNaN(Date.parse(detail.start)) ||
+      detail.id !== targetId
+    ) {
+      return;
+    }
+    initialDeepLinkIdRef.current = null;
+    if (!dayTouched.current) {
+      const bookingDay = civilDateInZone(new Date(detail.start), tz.zone);
+      if (format(bookingDay, "yyyy-MM-dd") !== format(day, "yyyy-MM-dd")) {
+        setDay(bookingDay);
+      } else {
+        dayTouched.current = true;
+      }
+    }
+    if (layout === "calendar" && view === "day") {
+      setFocusBooking({
+        id: detail.id,
+        start: detail.start,
+        end: detail.end,
+        resourceId: detail.resource?.id ?? null,
+        seq: ++focusSeqRef.current,
+      });
+    }
+  }, [openReservationId, detail, tz.zone, day, setDay, layout, view]);
   const selectDay = React.useCallback(
     (d: Date) => {
       setDay(d);
@@ -640,11 +710,33 @@ function SchedulePage() {
           data-doc-shot="board-filters-dimmed"
           className="flex min-h-0 flex-1 flex-col overflow-hidden p-0"
         >
-          {q.isPending ? (
+          {q.isPending ||
+          (view === "day" &&
+            layout === "calendar" &&
+            showBoard &&
+            resourcesQ.isPending &&
+            reservations.length === 0) ? (
             showBoard ? <ScheduleCalendarSkeleton view={view} /> : <CalendarGridSkeleton />
           ) : q.isError ? (
             <ErrorState error={q.error} onRetry={() => q.refetch()} />
-          ) : (view === "day" || layout === "list") && reservations.length === 0 ? (
+          ) : (layout === "list" ||
+              (view === "day" && (!showBoard || filteredResources.length === 0))) &&
+            reservations.length === 0 ? (
+            resources.length > 0 && filteredResources.length === 0 && (resourceIds?.length || locationIds?.length) ? (
+              <EmptyState
+                graphic="dispatch"
+                title="No matching resources"
+                body="Your resource or location filters hid every lane on the board."
+                action={
+                  <Button
+                    variant="outline"
+                    onClick={() => setFacets({ ...facets, resourceId: [], locationId: [] })}
+                  >
+                    Clear filters
+                  </Button>
+                }
+              />
+            ) : (
             <EmptyState
               graphic="dispatch"
               title="Your dispatch board is clear"
@@ -658,6 +750,7 @@ function SchedulePage() {
                 )
               }
             />
+            )
           ) : view === "month" ? (
             showBoard ? (
               <MonthGrid
@@ -707,6 +800,8 @@ function SchedulePage() {
               reservations={reservations}
               slotOfferHolds={slotOfferHolds}
               flyingDayFrame={flyingDayFrame}
+              focusBooking={focusBooking}
+              onFocused={(seq) => setFocusBooking((cur) => (cur?.seq === seq ? null : cur))}
               onView={openReservationDetail}
               onEdit={startEdit}
               onCancel={handleCancel}
@@ -736,6 +831,7 @@ function SchedulePage() {
           open={formOpen}
           onOpenChange={setFormOpen}
           draft={draft}
+          onCreated={handleReservationCreated}
           presentation="modal"
           {...selfProps}
         />

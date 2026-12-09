@@ -1,0 +1,85 @@
+name: Deploy console (AWS)
+
+# app.aerscheduler.com runs on AWS since 2026-12-08 (it left Vercel to cut cost):
+# static files in a private S3 bucket behind CloudFront (infra/prod/frontends.tf).
+# What vercel.json and middleware.ts did on Vercel now lives at the edge:
+#   - the SPA rewrite, frame-ancestors, no-store and the aer_country cookie are
+#     CloudFront Functions (infra/prod/functions/console-*.js);
+#   - /book pages get their embed allowlist from a Lambda@Edge function bundled
+#     from edge/book-csp.ts. If you change src/lib/public-booking-csp.ts, rebuild
+#     it (command in that file) and apply the infra repo, or /book keeps the old rule.
+#
+# Upload order matters. Hashed assets go first and are never deleted, so a tab
+# still holding the previous index.html can lazy-load the chunks it names. The
+# new index.html goes last, so nobody is served a shell whose chunks are missing.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-console
+  cancel-in-progress: false
+
+permissions:
+  id-token: write # OIDC into AWS
+  contents: read
+
+env:
+  AWS_REGION: us-west-2
+  AWS_ROLE_ARN: arn:aws:iam::461080673079:role/github-actions-aerscheduler-web-deploy
+  BUCKET: aerscheduler-console-461080673079
+
+jobs:
+  deploy:
+    name: Build and upload
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      # The public ids the Vercel project used to hold as environment variables,
+      # recovered from the live bundle on 2026-12-08. None of them is a secret.
+      # Everything else (Stripe publishable key, Google and Apple client ids,
+      # PostHog) is the default in src/lib, which is what production used.
+      - name: Build
+        env:
+          VITE_API_URL: https://api.aerscheduler.com
+          VITE_GOOGLE_ADS_ID: AW-11393786032
+          VITE_GADS_LABEL_SIGNUP_COMPLETED: FpnpCP-9u-IcELDB_bgq
+          VITE_GADS_LABEL_ACTIVATED: io7QCI6-u-IcELDB_bgq
+          VITE_GADS_LABEL_SUBSCRIBED: cz-JCIW-u-IcELDB_bgq
+        run: npm run build
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Upload
+        run: |
+          set -euo pipefail
+          # 1. Hashed build output: immutable, cached for a year, never deleted.
+          aws s3 sync dist/assets "s3://$BUCKET/assets" \
+            --cache-control "public, max-age=31536000, immutable"
+          # 2. Universal-link files have no extension, so their type is spelled out.
+          for f in dist/.well-known/*; do
+            aws s3 cp "$f" "s3://$BUCKET/.well-known/$(basename "$f")" \
+              --content-type application/json --cache-control "public, max-age=3600"
+          done
+          # 3. Everything else at the root (icons, manifest, robots.txt).
+          aws s3 sync dist "s3://$BUCKET" \
+            --exclude "assets/*" --exclude ".well-known/*" --exclude "index.html" \
+            --cache-control "public, max-age=300"
+          # 4. The shell, last. no-cache keeps CloudFront's copy to about a second,
+          #    and the edge function tells browsers not to store it at all.
+          aws s3 cp dist/index.html "s3://$BUCKET/index.html" \
+            --content-type "text/html; charset=utf-8" --cache-control "no-cache"

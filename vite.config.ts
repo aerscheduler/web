@@ -7,12 +7,13 @@ import path from "node:path";
 import { bookFrameAncestorsHeader, CONSOLE_FRAME_ANCESTORS } from "./src/lib/public-booking-csp.ts";
 
 /**
- * Which build is this? Vercel exposes the commit it built from; locally there
- * isn't one. Baked in at build time so the API's request log can tie a report
- * ("the console is broken") to an exact deploy rather than just ", a browser".
+ * Which build is this? CI exposes the commit it built from (GitHub Actions since
+ * the console left Vercel on 2026-12-08); locally there isn't one. Baked in at
+ * build time so the API's request log can tie a report ("the console is broken")
+ * to an exact deploy rather than just ", a browser".
  */
 const CLIENT_ID = `aerscheduler-web/${
-  process.env.VERCEL_GIT_COMMIT_SHA?.slice(0, 7) ?? "dev"
+  (process.env.GITHUB_SHA ?? process.env.VERCEL_GIT_COMMIT_SHA)?.slice(0, 7) ?? "dev"
 }`;
 
 function isSpaDocumentPath(pathName: string): boolean {

@@ -184,7 +184,6 @@ function OwnerRow({
                 description:
                   "They stay on your roster with their invoices and history. Only the link to this aircraft is removed.",
                 confirmLabel: "Remove",
-                destructive: true,
               });
               if (!ok) return;
               remove.mutate(owner.id, {

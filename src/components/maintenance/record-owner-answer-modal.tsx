@@ -3,7 +3,6 @@ import { useSubmitOnce } from "@/lib/use-submit-once";
 import { toast } from "sonner";
 import { useRecordOwnerAnswer } from "@/features/queries";
 import type { WorkOrder, WorkOrderItem } from "@/types/api";
-import { cn } from "@/lib/utils";
 import { ResponsiveModal } from "@/components/responsive-modal";
 import { MoneyInput } from "@/components/money-input";
 import { Field } from "@/components/settings/parts";
@@ -181,7 +180,6 @@ export function RecordOwnerAnswerModal({
                           variant={answer === a.value ? "default" : "outline"}
                           role="radio"
                           aria-checked={answer === a.value}
-                          className={cn(answer === a.value && a.value === "declined" && "bg-destructive text-white hover:bg-destructive/90")}
                           onClick={() => setAnswers((prev) => ({ ...prev, [item.id]: prev[item.id] === a.value ? undefined : a.value }))}
                         >
                           {a.label}

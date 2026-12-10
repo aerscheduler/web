@@ -139,7 +139,7 @@ export function ReservationDetailSheet({
               {canCancel && (
                 <>
                   {canEdit && <DropdownMenuSeparator />}
-                  <DropdownMenuItem variant="destructive" onSelect={() => onCancel(r)}>
+                  <DropdownMenuItem onSelect={() => onCancel(r)}>
                     <Ban className="size-4" /> Cancel reservation
                   </DropdownMenuItem>
                 </>

@@ -26,7 +26,6 @@ export function ConversationMenuItems({ c, me, onLeft }: { c: ConversationSummar
       title: c.kind === "group" ? "Leave this group?" : "Leave this conversation?",
       description: "You stop receiving its messages. Somebody in it can add you back.",
       confirmLabel: "Leave",
-      destructive: true,
     });
     if (!ok) return;
     leave.mutate(c.id, { onSuccess: () => onLeft?.(), onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't leave.") });

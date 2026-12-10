@@ -211,7 +211,6 @@ export function Dashboard({
       description:
         "Anyone following it goes back to the built-in layout. Nobody's own saved dashboard is affected.",
       confirmLabel: "Withdraw",
-      destructive: true,
     });
     if (!ok) return;
     try {

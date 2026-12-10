@@ -107,7 +107,7 @@ export function CancelReservationDialog({
             Keep it
           </Button>
           {!blockedWithoutFee && (
-            <Button variant="destructive" onClick={submit} disabled={isBusy}>
+            <Button onClick={submit} disabled={isBusy}>
               {isBusy
                 ? "Cancelling…"
                 : feeRequired

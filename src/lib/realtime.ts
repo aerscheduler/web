@@ -239,6 +239,7 @@ export function useRealtime(options: Options = {}): { connected: boolean } {
       // left open on a front desk actually produced in one day. `onVisibility`
       // reconnects the instant the tab comes back, so nothing is lost.
       if (document.visibilityState === "hidden") return;
+      if (typeof navigator !== "undefined" && navigator.onLine === false) return;
 
       // Cap at a minute rather than 30s. Ten consecutive failures means the
       // socket is not coming back on its own, and React Query keeps refetching
@@ -451,7 +452,11 @@ export function useRealtime(options: Options = {}): { connected: boolean } {
         return;
       }
       if (!ws || ws.readyState !== WebSocket.OPEN || !authed) {
-        scheduleReconnect(true);
+        // Waking a backgrounded/sleeping tab is a normal resume, not a failed
+        // connection attempt; reconnect directly without counting toward
+        // realtime_unstable.
+        attempt = 0;
+        void connect();
         return;
       }
       try {
@@ -464,7 +469,8 @@ export function useRealtime(options: Options = {}): { connected: boolean } {
 
     const onOnline = () => {
       if (cancelled) return;
-      scheduleReconnect(true);
+      attempt = 0;
+      void connect();
     };
 
     const onOffline = () => {

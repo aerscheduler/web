@@ -395,7 +395,17 @@ export function CloseOutSection({
         onClick: () => setGuestConfirmOpen(true),
       };
     }
-    if (step === "reviewed" && canInvoice) {
+    if (step === "reviewed" && noTime && !expectsLedger) {
+      if (canCorrect) {
+        return {
+          label: noMeters ? "Correct instruction time" : "Correct times",
+          icon: <SquarePen className="size-4" />,
+          onClick: () => setCorrectOpen(true),
+        };
+      }
+      return null;
+    }
+    if (step === "reviewed" && canInvoice && (!noTime || expectsLedger)) {
       return {
         label: expectsLedger ? "Post to ledger" : "Create invoice",
         icon: createInvoice.isPending ? (
@@ -430,6 +440,11 @@ export function CloseOutSection({
           : `Flown. This guest flight needs to be closed out and billed to ${guestName}.`;
       case "reviewed":
         if (r.type === "maintenance") return "Maintenance complete. This booking isn't billed.";
+        if (noTime && !expectsLedger) {
+          return canCorrect
+            ? "Review complete. Nothing billed because no flight time was logged. Use Correct times if it flew."
+            : "Review complete. Nothing billed because no flight time was logged.";
+        }
         return expectsLedger
           ? "Review complete. No ledger charge has been posted yet."
           : "Review complete. No invoice has been raised yet.";

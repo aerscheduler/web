@@ -14,10 +14,12 @@
 import { useEffect, useMemo, useState } from "react";
 import { useBlocker } from "@tanstack/react-router";
 import type { DateRange } from "react-day-picker";
-import { Building2, Check, LayoutGrid, Plus, RotateCcw, X } from "lucide-react";
+import { Building2, Check, LayoutGrid, Plus, RotateCcw, Sparkles, X } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Switch } from "@/components/ui/switch";
+import { Label } from "@/components/ui/label";
 import {
   Select,
   SelectContent,
@@ -48,6 +50,7 @@ import { DashboardGrid } from "./dashboard-grid";
 import { VizTile } from "./viz-tile";
 import { TileBuilder } from "./tile-builder";
 import { AttentionStrip } from "./attention-strip";
+import { isDashboardReportDataEmpty, sampleResultFor } from "./dashboard-sample";
 import { useReportOverview } from "@/features/reports";
 import { rangeToIso, resolveRange } from "@/lib/report-format";
 
@@ -96,6 +99,7 @@ export function Dashboard({
   const [editing, setEditing] = useState(false);
   const [builderOpen, setBuilderOpen] = useState(false);
   const [editingViz, setEditingViz] = useState<Visualization | null>(null);
+  const [sampleEnabled, setSampleEnabled] = useState(true);
 
   // The server's document is the source of truth until the user edits.
   useEffect(() => {
@@ -139,6 +143,11 @@ export function Dashboard({
     () => new Map((run.data?.results ?? []).map((r) => [r.id, r])),
     [run.data]
   );
+  const reportDataEmpty = useMemo(
+    () => (panel ? isDashboardReportDataEmpty(panel.visualizations, results) : false),
+    [panel, results]
+  );
+  const showingSample = reportDataEmpty && sampleEnabled && !editing;
 
   const patchPanel = (patch: Partial<typeof panel>) => {
     if (!config || !panel) return;
@@ -293,12 +302,11 @@ export function Dashboard({
           <p className="text-sm text-muted-foreground">
             {editing
               ? "Drag to move, pull the corner to resize. Nothing is saved until you're done."
-              : source === "shared"
-                ? // Said plainly, because the next thing this person is likely to
-                  // do is move a tile, and they should know that doing so makes
-                  // the board theirs rather than changing everybody's.
-                  "Your organization's dashboard. Customise it and you'll get your own copy."
-                : "Every figure opens the report behind it."}
+              : showingSample
+                ? "Showing sample schedule and metrics until your school logs flights and invoices. Needs attention is live."
+                : source === "shared"
+                  ? "Your organization's dashboard. Customize it and you'll get your own copy."
+                  : "Every figure opens the report behind it."}
           </p>
         </div>
 
@@ -364,9 +372,27 @@ export function Dashboard({
                 </Button>
               </>
             ) : (
-              <Button variant="outline" size="sm" onClick={() => setEditing(true)}>
-                <LayoutGrid className="size-4" /> Customise
-              </Button>
+              <>
+                {reportDataEmpty && (
+                  <div className="inline-flex h-9 items-center gap-2 rounded-md border border-border bg-muted/40 px-2.5">
+                    <Sparkles className="size-3.5 text-primary" />
+                    <Label
+                      htmlFor="dashboard-sample-toggle"
+                      className="cursor-pointer text-xs font-medium text-foreground"
+                    >
+                      Sample preview
+                    </Label>
+                    <Switch
+                      id="dashboard-sample-toggle"
+                      checked={sampleEnabled}
+                      onCheckedChange={setSampleEnabled}
+                    />
+                  </div>
+                )}
+                <Button variant="outline" size="sm" onClick={() => setEditing(true)}>
+                  <LayoutGrid className="size-4" /> Customize
+                </Button>
+              </>
             )}
           </div>
         </div>
@@ -381,7 +407,7 @@ export function Dashboard({
       >
         {panel.visualizations.length === 0 ? (
           <Card className="grid h-48 place-items-center px-6 text-center text-sm text-muted-foreground">
-            No tiles yet. {editing ? "Add one to get started." : "Choose Customise to add one."}
+            No tiles yet. {editing ? "Add one to get started." : "Choose Customize to add one."}
           </Card>
         ) : (
           <DashboardGrid
@@ -393,33 +419,39 @@ export function Dashboard({
               )
             }
           >
-            {(viz) => (
-              <VizTile
-                viz={viz}
-                report={catalog.data?.reports.find((r) => r.id === viz.reportId)}
-                result={results.get(viz.id)}
-                loading={run.isLoading}
-                editing={editing}
-                timeZone={timeZone}
-                onOpenReport={() => {
-                  const result = results.get(viz.id);
-                  onOpenReport(
-                    viz.reportId,
-                    viz.filters,
-                    result
-                      ? { from: new Date(result.window.startDate), to: new Date(result.window.endDate) }
-                      : undefined
-                  );
-                }}
-                // The full handler, for widgets: each attention row opens its
-                // own report on its own window.
-                onOpenAnyReport={onOpenReport}
-                onEdit={() => { setEditingViz(viz); setBuilderOpen(true); }}
-                onRemove={() =>
-                  setVisualizations(panel.visualizations.filter((v) => v.id !== viz.id))
-                }
-              />
-            )}
+            {(viz) => {
+              const realResult = results.get(viz.id);
+              const tileIsSample = showingSample && viz.viz !== "widget" && !!realResult;
+              const tileResult = tileIsSample ? sampleResultFor(viz, realResult) : realResult;
+              return (
+                <VizTile
+                  viz={viz}
+                  report={catalog.data?.reports.find((r) => r.id === viz.reportId)}
+                  result={tileResult}
+                  sample={tileIsSample}
+                  allowWidgetSample={showingSample}
+                  loading={run.isLoading}
+                  editing={editing}
+                  timeZone={timeZone}
+                  onOpenReport={() => {
+                    onOpenReport(
+                      viz.reportId,
+                      viz.filters,
+                      realResult
+                        ? { from: new Date(realResult.window.startDate), to: new Date(realResult.window.endDate) }
+                        : undefined
+                    );
+                  }}
+                  // The full handler, for widgets: each attention row opens its
+                  // own report on its own window.
+                  onOpenAnyReport={onOpenReport}
+                  onEdit={() => { setEditingViz(viz); setBuilderOpen(true); }}
+                  onRemove={() =>
+                    setVisualizations(panel.visualizations.filter((v) => v.id !== viz.id))
+                  }
+                />
+              );
+            }}
           </DashboardGrid>
         )}
 

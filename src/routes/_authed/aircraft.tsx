@@ -1,18 +1,49 @@
 import * as React from "react";
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, PlaneTakeoff, Plus } from "lucide-react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  Clock,
+  MapPin,
+  PlaneTakeoff,
+  Plus,
+  Sparkles,
+  Wrench,
+} from "lucide-react";
 import { toast } from "sonner";
-import { fetchResourceHolds, pageRows, useCurrentJobs, usePlanesPage, useLocations, useResources } from "@/features/queries";
+import {
+  fetchResourceHolds,
+  pageRows,
+  useCurrentJobs,
+  useLocations,
+  useMaintenanceReminders,
+  usePlanesPage,
+  useResources,
+  useSquawks,
+} from "@/features/queries";
 import { TablePagination } from "@/components/table-pagination";
 import { usePaging } from "@/lib/paging";
 import { cn } from "@/lib/utils";
 import { api } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import { canManageResources, canOpenWorkOrders, canSeeShop } from "@/lib/permissions";
+import {
+  canManageResources,
+  canOpenWorkOrders,
+  canSeeShop,
+  canViewSquawks,
+} from "@/lib/permissions";
 import { returnToServiceDescription } from "@/lib/outstanding-holds";
-import type { Resource } from "@/types/api";
-import { AircraftCard, type AircraftActions } from "@/components/aircraft/aircraft-card";
+import type { MaintenanceReminder, Resource } from "@/types/api";
+import {
+  AircraftCard,
+  type AircraftActions,
+  type AircraftCardHealth,
+} from "@/components/aircraft/aircraft-card";
+import { AircraftSilhouette } from "@/components/aircraft/aircraft-silhouette";
+import { Badge } from "@/components/ui/badge";
+import { DOCS_TOPICS, docsUrl } from "@/lib/docs-links";
 import { AircraftListRow } from "@/components/aircraft/aircraft-list-row";
 import { AircraftFormModal } from "@/components/aircraft/aircraft-form";
 import { GroundModal } from "@/components/aircraft/ground-modal";
@@ -107,6 +138,7 @@ function AircraftPage() {
   const [editing, setEditing] = React.useState<Resource | null>(null);
   const [grounding, setGrounding] = React.useState<Resource | null>(null);
   const [approving, setApproving] = React.useState<Resource | null>(null);
+  const [inFlightOnly, setInFlightOnly] = React.useState(false);
 
   const locations = locationsQ.data ?? [];
   const locationIds = asFacetInts(facets.locationId);
@@ -129,12 +161,94 @@ function AircraftPage() {
   // Jobs only for those who may open them; a dispatcher's chip then says "Customer aircraft".
   const jobs = useCurrentJobs({ enabled: scope === "shop" && canOpenWorkOrders(roles) });
   const jobFor = (id: number) => (scope === "shop" && jobs ? (jobs.get(id) ?? null) : undefined);
-  const { rows: planes, total } = pageRows(q);
+  const { rows: rawPlanes, total } = pageRows(q);
+  const planes = React.useMemo(
+    () =>
+      inFlightOnly
+        ? rawPlanes.filter((r) => {
+            const p = r.type?.plane;
+            return p != null && !p.grounded && p.rampedIn === false;
+          })
+        : rawPlanes,
+    [rawPlanes, inFlightOnly]
+  );
   const lcpIndex = planes.findIndex((p) => p.featuredImage);
+
+  // Unfiltered fleet list so the quick-filter summary pills stay accurate and visible
+  // even while a status filter is active.
+  const allFleetQ = useResources({ scope: "fleet" }, { enabled: scope === "fleet" });
+  const allFleetPlanes = React.useMemo(
+    () => (allFleetQ.data ?? []).filter((r) => r.type?.plane != null),
+    [allFleetQ.data]
+  );
+
+  const canSeeMaint = canViewSquawks(roles);
+  const hasAnyFleet = total > 0 || allFleetPlanes.length > 0;
+  const openSquawksQ = useSquawks({ resolved: false }, { enabled: canSeeMaint && hasAnyFleet });
+  const remindersQ = useMaintenanceReminders({ resolved: false }, { enabled: canSeeMaint && hasAnyFleet });
+
+  const healthByResourceId = React.useMemo(() => {
+    if (!canSeeMaint) return null;
+    const map = new Map<number, AircraftCardHealth>();
+    for (const r of [...allFleetPlanes, ...rawPlanes]) {
+      if (!map.has(r.id)) {
+        map.set(r.id, { openSquawks: 0, groundingSquawks: 0, nextReminder: null });
+      }
+    }
+    for (const sq of openSquawksQ.data ?? []) {
+      const rid = sq.resource?.id;
+      if (rid == null) continue;
+      const entry = map.get(rid);
+      if (!entry) continue;
+      entry.openSquawks += 1;
+      if (sq.grounding) entry.groundingSquawks += 1;
+    }
+    const remindersByResource = new Map<number, MaintenanceReminder[]>();
+    for (const rem of remindersQ.data ?? []) {
+      const rid = rem.resource?.id;
+      if (rid == null || !rem.due) continue;
+      if (rem.due.status === "resolved" || rem.due.status === "notApplicable") continue;
+      const list = remindersByResource.get(rid) ?? [];
+      list.push(rem);
+      remindersByResource.set(rid, list);
+    }
+    for (const [rid, list] of remindersByResource) {
+      const entry = map.get(rid);
+      if (!entry) continue;
+      list.sort((a, b) => (a.due?.urgency ?? 999) - (b.due?.urgency ?? 999));
+      entry.nextReminder = list[0] ?? null;
+    }
+    return map;
+  }, [canSeeMaint, allFleetPlanes, rawPlanes, openSquawksQ.data, remindersQ.data]);
+
+  const fleetSummary = React.useMemo(() => {
+    const source = allFleetPlanes.length > 0 ? allFleetPlanes : rawPlanes;
+    if (scope !== "fleet" || source.length === 0) return null;
+    let available = 0;
+    let inFlight = 0;
+    let grounded = 0;
+    let openSquawks = 0;
+    let dueSoonOrOverdue = 0;
+    for (const r of source) {
+      const p = r.type?.plane;
+      if (!p) continue;
+      if (p.grounded) grounded += 1;
+      else if (p.rampedIn === false) inFlight += 1;
+      else available += 1;
+      const h = healthByResourceId?.get(r.id);
+      if (h) {
+        openSquawks += h.openSquawks;
+        const st = h.nextReminder?.due?.status;
+        if (st === "overdue" || st === "dueSoon") dueSoonOrOverdue += 1;
+      }
+    }
+    return { total: source.length, available, inFlight, grounded, openSquawks, dueSoonOrOverdue };
+  }, [scope, allFleetPlanes, rawPlanes, healthByResourceId]);
 
   const filtersActive =
     !!debouncedQ ||
     facets.grounded !== undefined ||
+    inFlightOnly ||
     (categories?.length ?? 0) > 0 ||
     (locationIds?.length ?? 0) > 0;
 
@@ -297,6 +411,92 @@ function AircraftPage() {
           filterValues={facets}
           onFilterChange={setFacets}
         />
+        {fleetSummary && (
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <button
+              type="button"
+              onClick={() => {
+                setInFlightOnly(false);
+                if (facets.grounded === false && !inFlightOnly) {
+                  setFacets({ ...facets, grounded: undefined });
+                } else {
+                  setFacets({ ...facets, grounded: false });
+                }
+              }}
+              aria-pressed={facets.grounded === false && !inFlightOnly}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 transition-colors",
+                facets.grounded === false && !inFlightOnly
+                  ? "border-primary/40 bg-primary/10 text-foreground"
+                  : "border-border bg-muted/30 text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+              )}
+            >
+              <span className="size-2 rounded-full bg-[var(--success)]" />
+              <span className="tnum font-medium text-foreground">{fleetSummary.available}</span> available
+            </button>
+            {fleetSummary.inFlight > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !inFlightOnly;
+                  setInFlightOnly(next);
+                  if (next && facets.grounded !== undefined) {
+                    setFacets({ ...facets, grounded: undefined });
+                  }
+                }}
+                aria-pressed={inFlightOnly}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 transition-colors",
+                  inFlightOnly
+                    ? "border-primary/40 bg-primary/10 text-foreground"
+                    : "border-border bg-muted/30 text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                )}
+              >
+                <span className="size-2 rounded-full bg-primary" />
+                <span className="tnum font-medium text-foreground">{fleetSummary.inFlight}</span> in flight
+              </button>
+            )}
+            {fleetSummary.grounded > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setInFlightOnly(false);
+                  setFacets({ ...facets, grounded: facets.grounded === true ? undefined : true });
+                }}
+                aria-pressed={facets.grounded === true}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 transition-colors",
+                  facets.grounded === true
+                    ? "border-destructive/40 bg-destructive/10 text-destructive"
+                    : "border-border bg-muted/30 text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                )}
+              >
+                <span className="size-2 rounded-full bg-destructive" />
+                <span className="tnum font-medium text-destructive">{fleetSummary.grounded}</span> grounded
+              </button>
+            )}
+            {canSeeMaint && fleetSummary.openSquawks > 0 && (
+              <Link
+                to="/maintenance"
+                className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/30 px-2.5 py-1 text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
+              >
+                <Wrench className="size-3" />
+                <span className="tnum font-medium text-foreground">{fleetSummary.openSquawks}</span> open{" "}
+                {fleetSummary.openSquawks === 1 ? "squawk" : "squawks"}
+              </Link>
+            )}
+            {canSeeMaint && fleetSummary.dueSoonOrOverdue > 0 && (
+              <Link
+                to="/maintenance"
+                className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/30 px-2.5 py-1 text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground"
+              >
+                <AlertTriangle className="size-3 text-destructive" />
+                <span className="tnum font-medium text-foreground">{fleetSummary.dueSoonOrOverdue}</span> inspection
+                {fleetSummary.dueSoonOrOverdue === 1 ? "" : "s"} due
+              </Link>
+            )}
+          </div>
+        )}
       </TableView.Header>
 
       {q.isPending ? (
@@ -308,20 +508,20 @@ function AircraftPage() {
           <ErrorState error={q.error} onRetry={() => q.refetch()} />
         </Card>
       ) : total === 0 && !filtersActive ? (
-        <Card className="flex flex-col min-h-0 flex-1">
-          <EmptyState
-            graphic="aircraft"
-            title={scope === "shop" ? "No customer aircraft" : "No aircraft yet"}
-            body={
-              scope === "shop"
-                ? "Aircraft you are working on for somebody else live here. They keep their own inspections and history, they cannot be booked to fly, and they are not counted toward your plan."
-                : "Add your first tail so the schedule, inspections, and checkouts have something to hang off. Meters on the aircraft are what billing reads at close-out."
-            }
-            docs={scope === "shop" ? "work-on-a-customers-aircraft" : "add-an-aircraft"}
-            action={addButton}
-          />
-        </Card>
-      ) : total === 0 ? (
+        scope === "shop" ? (
+          <Card className="flex flex-col min-h-0 flex-1">
+            <EmptyState
+              graphic="aircraft"
+              title="No customer aircraft"
+              body="Aircraft you are working on for somebody else live here. They keep their own inspections and history, they cannot be booked to fly, and they are not counted toward your plan."
+              docs="work-on-a-customers-aircraft"
+              action={addButton}
+            />
+          </Card>
+        ) : (
+          <FleetEmptyShowcase action={addButton} />
+        )
+      ) : planes.length === 0 ? (
         <Card className="flex flex-col min-h-0 flex-1">
           <EmptyState
             icon={PlaneTakeoff}
@@ -341,6 +541,7 @@ function AircraftPage() {
                     actions={actions}
                     priority={i === lcpIndex}
                     job={jobFor(r.id)}
+                    health={healthByResourceId?.get(r.id)}
                   />
                 ))}
               </div>
@@ -380,5 +581,141 @@ function AircraftPage() {
         resource={approving}
       />
     </TableView>
+  );
+}
+
+const SAMPLE_FLEET_CARDS = [
+  {
+    tail: "N172SP",
+    title: "2018 Cessna 172S",
+    category: "Single-Engine Land",
+    base: "KAPA",
+    statusLabel: "Available",
+    statusVariant: "success" as const,
+    squawks: "No open squawks",
+    inspection: "100-hr in 24.6 h",
+    hobbs: "1,482.4",
+    tach: "1,291.8",
+    rate: "$175.00",
+    per: "wet/Hobbs",
+  },
+  {
+    tail: "N442PA",
+    title: "2014 Piper PA-44 Seminole",
+    category: "Multi-Engine Land",
+    base: "KAPA",
+    statusLabel: "In flight",
+    statusVariant: "warning" as const,
+    squawks: "1 open squawk",
+    inspection: "Annual in 38 d",
+    hobbs: "2,110.2",
+    tach: "1,844.5",
+    rate: "$320.00",
+    per: "wet/Hobbs",
+  },
+];
+
+function FleetEmptyShowcase({ action }: { action: React.ReactNode }) {
+  const docsEntry = DOCS_TOPICS["add-an-aircraft"];
+
+  return (
+    <Card className="overflow-hidden p-6 sm:p-8">
+      <div className="grid items-center gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
+        <div className="space-y-4">
+          <div className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/60 px-2.5 py-1 text-xs font-medium text-muted-foreground">
+            <Sparkles className="size-3.5 text-primary" />
+            FAA N-number lookup built in
+          </div>
+          <div className="space-y-2">
+            <h2 className="text-xl font-semibold tracking-tight text-foreground">
+              Add your first aircraft
+            </h2>
+            <p className="max-w-md text-sm leading-relaxed text-muted-foreground">
+              Type an N-number to pull make, model, and year automatically. Every aircraft anchors
+              the dispatch schedule, inspection clocks, squawks, and hourly close-out billing.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 pt-1">
+            {action}
+            {docsEntry && (
+              <Button variant="ghost" size="sm" asChild>
+                <a href={docsUrl(docsEntry.href)} target="_blank" rel="noreferrer">
+                  How aircraft work
+                </a>
+              </Button>
+            )}
+          </div>
+        </div>
+
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+            <span>Example fleet view</span>
+            <span>Replaces itself once you add a tail</span>
+          </div>
+          <div className="pointer-events-none grid select-none gap-3 sm:grid-cols-2" aria-hidden="true">
+            {SAMPLE_FLEET_CARDS.map((card) => (
+              <div
+                key={card.tail}
+                className="flex flex-col rounded-xl border border-dashed border-border/90 bg-muted/20 p-4 opacity-85"
+              >
+                <div className="mb-3 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <Badge variant={card.statusVariant}>{card.statusLabel}</Badge>
+                    <span className="inline-flex items-center gap-1 rounded-full border border-border/80 bg-background/70 px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
+                      <MapPin className="size-3" />
+                      {card.base}
+                    </span>
+                  </div>
+                </div>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="font-mono text-lg font-bold tracking-tight text-foreground">
+                      {card.tail}
+                    </div>
+                    <div className="truncate text-xs text-muted-foreground">{card.title}</div>
+                    <div className="mt-2">
+                      <span className="inline-flex rounded-md bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
+                        {card.category}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex size-12 shrink-0 items-center justify-center rounded-xl border border-border/60 bg-background/60 text-foreground/45">
+                    <AircraftSilhouette categoryClass={card.category} className="h-9 w-10" />
+                  </div>
+                </div>
+                <div className="mt-3.5 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border/60 pt-2.5 text-[11px] text-muted-foreground">
+                  <span className="inline-flex items-center gap-1">
+                    {card.squawks.startsWith("No ") ? (
+                      <CheckCircle2 className="size-3 text-[var(--success)]" />
+                    ) : (
+                      <Wrench className="size-3 text-muted-foreground" />
+                    )}
+                    {card.squawks}
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <Clock className="size-3" />
+                    {card.inspection}
+                  </span>
+                </div>
+                <div className="-mx-4 mt-3 flex items-end justify-between border-t border-border/60 px-4 pt-3 text-xs">
+                  <div className="flex gap-3 text-muted-foreground">
+                    <span>
+                      <span className="tnum font-semibold text-foreground">{card.hobbs}</span> Hobbs
+                    </span>
+                    <span>
+                      <span className="tnum font-semibold text-foreground">{card.tach}</span> tach
+                    </span>
+                  </div>
+                  <div className="text-right">
+                    <span className="tnum font-semibold text-foreground">{card.rate}</span>{" "}
+                    <span className="text-[11px] text-muted-foreground">{card.per}</span>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </Card>
   );
 }

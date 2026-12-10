@@ -344,14 +344,14 @@ function ResourceBody({ resource }: { resource: Resource }) {
           meta={
             <>
               <MetaItem icon={MapPin}>{resource.location?.name ?? "No home base"}</MetaItem>
-              {rate && !isShop && (
+              {rate && rate.cents > 0 && !isShop && (
                 <MetaItem icon={PlaneTakeoff}>
                   {formatMoney(rate.cents)} {rate.basis}
                   {rate.per}
                 </MetaItem>
               )}
               {isShop && <MetaItem icon={Wrench}>Customer&apos;s aircraft</MetaItem>}
-              {plane?.fuelCapacity != null && (
+              {plane?.fuelCapacity != null && plane.fuelCapacity > 0 && (
                 <MetaItem icon={Fuel}>
                   {fuelToDisplay(plane.fuelCapacity)} {plane.fuelMeasurement ?? "gallons"}
                 </MetaItem>
@@ -464,7 +464,7 @@ function ResourceBody({ resource }: { resource: Resource }) {
                     </KeyValue>
                     {!isShop && (
                     <KeyValue label="Rate">
-                      {rate ? (
+                      {rate && rate.cents > 0 ? (
                         <span className="tabular-nums">
                           {formatMoney(rate.cents)}
                           <span className="ml-1 text-xs font-normal text-muted-foreground">

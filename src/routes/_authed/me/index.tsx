@@ -301,10 +301,9 @@ function MyDayPage() {
             icon={CalendarClock}
             title={`No upcoming ${bookings.many}`}
             body={`${bookLabel} and it'll show up here.`}
-            docs="book-a-reservation"
             action={
               <div className="pointer-events-auto">
-                <Button asChild>
+                <Button variant="outline" asChild>
                   <Link to="/me/book">
                     <CalendarPlus className="size-4" /> {bookLabel}
                   </Link>

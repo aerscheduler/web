@@ -85,10 +85,35 @@ export function AttentionStrip({
         ) : (
           <>
             {outstanding.length === 0 ? (
-              <p className="flex items-center gap-2 text-sm text-muted-foreground">
-                <CheckCircle2 className="size-4 text-[var(--success)]" />
-                Nothing needs attention right now.
-              </p>
+              compact ? (
+                <div className="flex h-full flex-col items-center justify-center gap-3 py-2 text-center">
+                  <span className="grid size-9 place-items-center rounded-full bg-[color-mix(in_oklch,var(--success)_14%,transparent)] text-[var(--success)]">
+                    <CheckCircle2 className="size-4" />
+                  </span>
+                  <div className="space-y-0.5">
+                    <div className="text-sm font-medium text-foreground">All clear</div>
+                    <div className="text-xs text-muted-foreground">
+                      {clear.length} operational {clear.length === 1 ? "check" : "checks"} passing right now.
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap justify-center gap-1.5 pt-0.5">
+                    {["Schedule", "Billing", "Fleet", "Compliance"].map((area) => (
+                      <span
+                        key={area}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-border/80 bg-muted/40 px-2.5 py-0.5 text-[11px] text-muted-foreground"
+                      >
+                        <span className="size-1.5 rounded-full bg-[var(--success)]" />
+                        {area}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                <p className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <CheckCircle2 className="size-4 text-[var(--success)]" />
+                  All clear. {clear.length} operational {clear.length === 1 ? "check" : "checks"} passing.
+                </p>
+              )
             ) : (
               // Two across until the pane is genuinely wide: at four columns
               // inside the report pane, "Awaiting close-out" truncates to
@@ -115,17 +140,29 @@ export function AttentionStrip({
               </div>
             )}
 
-            {clear.length > 0 && (
-              <p className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-border pt-3 text-xs text-muted-foreground">
-                <CheckCircle2 className="size-3.5 shrink-0 text-[var(--success)]" />
-                Clear:
-                {clear.map((item, i) => (
-                  <span key={item.key}>
-                    {item.label.toLowerCase()}
-                    {i < clear.length - 1 ? "," : ""}
+            {outstanding.length > 0 && clear.length > 0 && (
+              compact ? (
+                <p
+                  title={`Clear: ${clear.map((c) => c.label.toLowerCase()).join(", ")}`}
+                  className="mt-3 flex items-center gap-1.5 border-t border-border pt-2.5 text-xs text-muted-foreground"
+                >
+                  <CheckCircle2 className="size-3.5 shrink-0 text-[var(--success)]" />
+                  <span>
+                    {clear.length} other {clear.length === 1 ? "check" : "checks"} clear
                   </span>
-                ))}
-              </p>
+                </p>
+              ) : (
+                <p className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 border-t border-border pt-3 text-xs text-muted-foreground">
+                  <CheckCircle2 className="size-3.5 shrink-0 text-[var(--success)]" />
+                  Clear:
+                  {clear.map((item, i) => (
+                    <span key={item.key}>
+                      {item.label.toLowerCase()}
+                      {i < clear.length - 1 ? "," : ""}
+                    </span>
+                  ))}
+                </p>
+              )
             )}
           </>
         )}
@@ -170,7 +207,7 @@ function AttentionItem({
         className="group flex w-full min-w-0 items-center gap-2 rounded-md py-1.5 text-left transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
       >
         <Icon className={cn("size-3.5 shrink-0", toneText)} />
-        <span className={cn("w-7 shrink-0 text-sm font-semibold tabular-nums", toneText)}>
+        <span className={cn("min-w-7 shrink-0 text-sm font-semibold tabular-nums", toneText)}>
           {item.count}
         </span>
         <span className="min-w-0 flex-1 truncate text-[13px]">{item.label}</span>

@@ -62,6 +62,8 @@ export function VizTile({
   viz,
   report,
   result,
+  sample = false,
+  allowWidgetSample = false,
   loading,
   editing,
   timeZone,
@@ -73,6 +75,10 @@ export function VizTile({
   viz: Visualization;
   report: ReportMeta | undefined;
   result: VisualizationResult | undefined;
+  /** True when showing sample preview data on an empty dashboard. */
+  sample?: boolean;
+  /** Lets empty upcoming widget show sample rows while board sample preview is on. */
+  allowWidgetSample?: boolean;
   loading: boolean;
   editing: boolean;
   /** Passed in rather than read here, so one board can't label two clocks. */
@@ -100,7 +106,12 @@ export function VizTile({
     // up for good.
     if (isWidget && viz.widget) {
       return (
-        <VizWidget widget={viz.widget} editing={editing} onOpenReport={onOpenAnyReport} />
+        <VizWidget
+          widget={viz.widget}
+          editing={editing}
+          sample={allowWidgetSample && viz.widget === "upcoming"}
+          onOpenReport={onOpenAnyReport}
+        />
       );
     }
 
@@ -178,7 +189,8 @@ export function VizTile({
     <Card
       className={cn(
         "group/viz flex h-full flex-col overflow-hidden p-3",
-        editing && "ring-1 ring-border"
+        editing && "ring-1 ring-border",
+        sample && "border-dashed"
       )}
       // The help docs photograph the attention widget, and the id has to sit on
       // the TILE rather than inside it so the shot includes the header that
@@ -199,8 +211,15 @@ export function VizTile({
           </span>
         )}
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[13px] font-medium leading-tight">
-            {autoTitle(viz, report)}
+          <div className="flex items-center gap-1.5">
+            <div className="truncate text-[13px] font-medium leading-tight">
+              {autoTitle(viz, report)}
+            </div>
+            {sample && (
+              <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                Sample
+              </span>
+            )}
           </div>
           {/* Never dropped: with mixed ranges, the number means nothing without it.
               A widget is the exception, and printing one there would be a lie:

@@ -335,6 +335,15 @@ export function FleetStatus({
                 : "Add a tail and its inspections will have something to hang off."
           }
           docs={filtered ? undefined : "add-an-aircraft"}
+          action={
+            filtered ? undefined : (
+              <Button asChild>
+                <Link to="/aircraft">
+                  <Plus className="size-4" /> Add aircraft
+                </Link>
+              </Button>
+            )
+          }
         />
       </Card>
     );

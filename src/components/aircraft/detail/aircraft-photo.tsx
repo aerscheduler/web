@@ -1,7 +1,8 @@
 import * as React from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Camera, Loader2, PlaneTakeoff } from "lucide-react";
+import { Camera, Loader2 } from "lucide-react";
+import { AircraftSilhouette } from "@/components/aircraft/aircraft-silhouette";
 import type { Resource } from "@/types/api";
 import { api } from "@/lib/api";
 import { presignedObjectUrl, uploadToPresignedPost, type PresignedPost } from "@/lib/upload";
@@ -35,7 +36,10 @@ export function AircraftPhoto({ resource, title, editable }: { resource: Resourc
     resource.featuredImage && !broken ? (
       <img src={version ? `${resource.featuredImage}?v=${version}` : resource.featuredImage} alt={title} className="size-full object-cover" onError={() => setBroken(true)} />
     ) : (
-      <PlaneTakeoff className="size-7" />
+      <AircraftSilhouette
+        categoryClass={resource.type?.plane?.categoryClass}
+        className="h-11 w-12 text-foreground/50"
+      />
     );
   const frame = "relative grid size-16 shrink-0 place-items-center overflow-hidden rounded-xl border border-border bg-muted text-muted-foreground";
   if (!editable) return <span className={frame}>{picture}</span>;

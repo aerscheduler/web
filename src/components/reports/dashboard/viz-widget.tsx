@@ -17,7 +17,9 @@
  */
 
 import { addDays, endOfDay, format, isToday, parseISO, startOfDay } from "date-fns";
-import { CalendarClock, CheckCircle2 } from "lucide-react";
+import { Link } from "@tanstack/react-router";
+import { CalendarClock, CalendarPlus, CheckCircle2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { useReservations } from "@/features/queries";
 import { useReportOverview, useReportTimeZone } from "@/features/reports";
 import { rangeToIso, resolveRange } from "@/lib/report-format";
@@ -44,10 +46,12 @@ const RES_TONE: Record<string, string> = {
 export function VizWidget({
   widget,
   editing,
+  sample = false,
   onOpenReport,
 }: {
   widget: WidgetKey;
   editing: boolean;
+  sample?: boolean;
   onOpenReport: (
     reportId: string,
     filters: ReportFilterInput[] | undefined,
@@ -55,7 +59,7 @@ export function VizWidget({
   ) => void;
 }) {
   return widget === "upcoming" ? (
-    <UpcomingWidget editing={editing} />
+    <UpcomingWidget editing={editing} sample={sample} />
   ) : (
     <AttentionWidget editing={editing} onOpenReport={onOpenReport} />
   );
@@ -116,7 +120,14 @@ function AttentionWidget({
  * flight is. Today's rows lead and are labelled by time; later days carry their
  * date, so the two never read as the same list.
  */
-function UpcomingWidget({ editing }: { editing: boolean }) {
+const SAMPLE_UPCOMING = [
+  { id: "s1", type: "dual", when: "9:00 AM", tail: "N172SP", people: "Jordan Reid · Sam Patel", kind: "Dual" },
+  { id: "s2", type: "solo", when: "11:30 AM", tail: "N5218G", people: "Maya Lin", kind: "Solo" },
+  { id: "s3", type: "dual", when: "2:00 PM", tail: "N442PA", people: "Chris Novak · Sam Patel", kind: "Dual" },
+  { id: "s4", type: "sim", when: "Tomorrow 8:30 AM", tail: "Redbird TD2", people: "Alex Torres", kind: "Sim" },
+];
+
+function UpcomingWidget({ editing, sample = false }: { editing: boolean; sample?: boolean }) {
   const now = new Date();
   const reservations = useReservations(
     startOfDay(now).toISOString(),
@@ -144,15 +155,61 @@ function UpcomingWidget({ editing }: { editing: boolean }) {
   }
 
   if (upcoming.length === 0) {
+    if (sample) {
+      return (
+        <div className="flex h-full min-w-0 flex-col overflow-hidden">
+          <ul className="min-h-0 flex-1 divide-y divide-border/70 overflow-x-hidden overflow-y-auto">
+            {SAMPLE_UPCOMING.map((item) => (
+              <li
+                key={item.id}
+                className="flex items-center gap-2.5 py-2 text-left opacity-85"
+              >
+                <span
+                  className={`size-2 shrink-0 rounded-full ${RES_TONE[item.type] ?? "bg-muted-foreground"}`}
+                />
+                <span className="w-28 shrink-0 truncate text-xs text-muted-foreground tabular-nums">
+                  {item.when}
+                </span>
+                <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground">
+                  <span className="font-mono">{item.tail}</span>
+                  <span className="ml-1.5 font-normal text-muted-foreground">{item.people}</span>
+                </span>
+                <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                  {item.kind}
+                </span>
+              </li>
+            ))}
+          </ul>
+          <div className="mt-2 flex items-center justify-between border-t border-dashed border-border/80 pt-2 text-[11px] text-muted-foreground">
+            <span>Sample schedule</span>
+            {!editing && (
+              <Link to="/schedule" className="font-medium text-foreground hover:underline">
+                Book your first flight
+              </Link>
+            )}
+          </div>
+        </div>
+      );
+    }
+
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-2 text-center">
+      <div className="flex h-full flex-col items-center justify-center gap-2.5 text-center">
         <span className="grid size-9 place-items-center rounded-full bg-muted text-muted-foreground">
           <CalendarClock className="size-4" />
         </span>
-        <div className="text-sm font-medium">Nothing booked</div>
-        <div className="max-w-xs text-xs text-muted-foreground">
-          Nothing on the schedule for the next seven days.
+        <div className="space-y-0.5">
+          <div className="text-sm font-medium">Nothing booked</div>
+          <div className="max-w-xs text-xs text-muted-foreground">
+            Nothing on the schedule for the next seven days.
+          </div>
         </div>
+        {!editing && (
+          <Button variant="outline" size="sm" asChild className="mt-0.5">
+            <Link to="/schedule">
+              <CalendarPlus className="size-3.5" /> Open calendar
+            </Link>
+          </Button>
+        )}
       </div>
     );
   }

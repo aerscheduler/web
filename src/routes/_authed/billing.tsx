@@ -662,7 +662,17 @@ function BillingPage() {
     if (invoiceTotal === 0 && !debouncedQ && statuses.length === 0)
       return (
         <Card className="flex flex-col min-h-0 flex-1">
-          <EmptyState graphic="invoices" title="No invoices yet" body={EMPTY_COPY} docs="how-billing-works" />
+          <EmptyState
+            graphic="invoices"
+            title="No invoices yet"
+            body={EMPTY_COPY}
+            docs="how-billing-works"
+            action={
+              <Button onClick={() => setCreateOpen(true)}>
+                <Plus className="size-4" /> New invoice
+              </Button>
+            }
+          />
         </Card>
       );
     return (

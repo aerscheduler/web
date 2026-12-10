@@ -278,6 +278,22 @@ describe("what is not an abandonment", () => {
     expect(captured.find((e) => e.event === "form_abandoned")).toBeUndefined();
   });
 
+  it("does not treat DayPicker month/year selects as a form", () => {
+    mount(
+      `<div data-slot="calendar" class="rdp-root">
+        <select aria-label="Choose the Month"><option value="0">Jan</option><option value="1">Feb</option></select>
+        <select aria-label="Choose the Year"><option value="2026">2026</option></select>
+      </div>`
+    );
+    const select = document.querySelector("select") as HTMLSelectElement;
+    select.focus();
+    select.value = "1";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    onNavigation();
+
+    expect(captured.find((e) => e.event === "form_abandoned")).toBeUndefined();
+  });
+
   it("still reports the form when it really is closed half-filled", async () => {
     document.body.innerHTML = `
       <div role="dialog" id="form"><h2 data-slot="dialog-title">New reservation</h2>

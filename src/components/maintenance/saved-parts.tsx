@@ -305,16 +305,23 @@ export function ShopPartModal({ open, onOpenChange, part }: { open: boolean; onO
       dataDocShot={part ? undefined : "saved-part-new"}
       footer={
         <div className="flex justify-end gap-2">
-          <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={pending}>
+          <Button type="button" variant="ghost" onClick={() => onOpenChange(false)} disabled={pending}>
             Cancel
           </Button>
-          <Button onClick={submit} disabled={pending || !money.allValid}>
+          <Button type="submit" form="shop-part-form" disabled={pending || !money.allValid}>
             {pending ? "Saving…" : part ? "Save" : "Save part"}
           </Button>
         </div>
       }
     >
-      <div className="space-y-4">
+      <form
+        id="shop-part-form"
+        className="space-y-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit();
+        }}
+      >
         <div className="grid gap-4 sm:grid-cols-[1fr_12rem]">
           <Field label="Name" htmlFor="shop-part-name">
             <Input id="shop-part-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={200} placeholder="Phillips Victory 20W-50" aria-invalid={showErrors && errors.name} autoFocus={!part} />
@@ -386,7 +393,7 @@ export function ShopPartModal({ open, onOpenChange, part }: { open: boolean; onO
             {errors.name ? "Name the part." : fromCost ? "Give it a cost, or a fixed price." : "Give it a price each."}
           </p>
         )}
-      </div>
+      </form>
     </ResponsiveModal>
   );
 }

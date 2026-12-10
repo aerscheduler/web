@@ -1,6 +1,6 @@
 import { billingCurrencyLabel, PACKAGE_PRICE_MINIMUM_MINOR, parseMoneyInput } from "@/lib/billing-currency";
 import * as React from "react";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { format } from "date-fns";
 import { Ban, Loader2, Plus, Wrench, X } from "lucide-react";
 import { toast } from "sonner";
@@ -161,17 +161,29 @@ function autoTitle(resource: Resource | undefined, type: ReservationType): strin
  * could never be closed out anyway: a review confirmation is keyed on the person, so
  * they sign off once while the close-out waits on two.
  */
+const UNPAID_INVOICES_GROUNDED_REASON = "You have unpaid invoices.";
+
 function memberOptions(
   rows: OrganizationUser[] | undefined,
-  exclude?: ReadonlySet<string>
+  exclude?: ReadonlySet<string>,
+  markGrounded = false
 ): ComboOption[] {
   return (rows ?? [])
     .filter((ou) => !exclude?.has(String(ou.id)))
-    .map((ou) => ({
-      value: String(ou.id),
-      label: ou.user?.name ?? ou.identifier ?? `Member #${ou.id}`,
-      hint: ou.identifier ?? undefined,
-    }));
+    .map((ou) => {
+      const baseHint = ou.identifier ?? undefined;
+      const hint =
+        markGrounded && ou.grounded
+          ? baseHint
+            ? `${baseHint} · Grounded`
+            : "Grounded"
+          : baseHint;
+      return {
+        value: String(ou.id),
+        label: ou.user?.name ?? ou.identifier ?? `Member #${ou.id}`,
+        hint,
+      };
+    });
 }
 
 /**
@@ -206,6 +218,7 @@ function PeopleOnSide({
   invalid,
   error,
   requirementHint,
+  markGrounded,
   help,
 }: {
   /** Invited-not-joined rows, the way out when nobody can be chosen, and the line saying why. */
@@ -219,6 +232,8 @@ function PeopleOnSide({
   error?: string | null;
   /** Requirement suffix for the label, e.g. "(required)" or "(optional)". */
   requirementHint?: string;
+  /** Annotates grounded members in the dropdown on aircraft bookings. */
+  markGrounded?: boolean;
   type: ReservationType;
   roster: OrganizationUser[] | undefined;
   primaryId: string;
@@ -260,7 +275,7 @@ function PeopleOnSide({
       <Combobox
         id={`res-primary-${side}`}
         invalid={invalid}
-        options={[...memberOptions(roster, excludeFor(-1)), ...(help?.extra ?? [])]}
+        options={[...memberOptions(roster, excludeFor(-1), markGrounded), ...(help?.extra ?? [])]}
         action={help?.actions}
         value={primaryId}
         onChange={(v) => {
@@ -288,7 +303,7 @@ function PeopleOnSide({
         <div key={`${side}-extra-${i}`} className="flex items-center gap-1.5">
           <div className="min-w-0 flex-1">
             <Combobox
-              options={memberOptions(roster, excludeFor(i))}
+              options={memberOptions(roster, excludeFor(i), markGrounded)}
               value={id}
               onChange={(v) => setExtraIds((prev) => prev.map((x, j) => (j === i ? v : x)))}
               placeholder={`Add another ${label.toLowerCase()}`}
@@ -1205,20 +1220,29 @@ export function ReservationForm({
   }, [partners.data, selfIsInstructor]);
 
   const partnerSortedOptions = React.useCallback(
-    (rows: OrganizationUser[] | undefined): ComboOption[] =>
+    (rows: OrganizationUser[] | undefined, markGrounded = false): ComboOption[] =>
       (rows ?? [])
         // Never offer yourself as your own counterpart.
         .filter((ou) => !isSelf || ou.id !== self?.orgUserId)
-        .map((ou) => ({
-          value: String(ou.id),
-          label: ou.user?.name ?? ou.identifier ?? `Member #${ou.id}`,
-          hint: myPartnerOrgUserIds.has(ou.id)
+        .map((ou) => {
+          const baseHint = myPartnerOrgUserIds.has(ou.id)
             ? selfIsInstructor
               ? "Your student"
               : "Your instructor"
-            : (ou.identifier ?? undefined),
-          mine: myPartnerOrgUserIds.has(ou.id),
-        }))
+            : (ou.identifier ?? undefined);
+          const hint =
+            markGrounded && ou.grounded
+              ? baseHint
+                ? `${baseHint} · Grounded`
+                : "Grounded"
+              : baseHint;
+          return {
+            value: String(ou.id),
+            label: ou.user?.name ?? ou.identifier ?? `Member #${ou.id}`,
+            hint,
+            mine: myPartnerOrgUserIds.has(ou.id),
+          };
+        })
         .sort((a, b) => Number(b.mine) - Number(a.mine) || a.label.localeCompare(b.label))
         .map(({ mine: _mine, ...opt }) => opt),
     [isSelf, self, myPartnerOrgUserIds, selfIsInstructor]
@@ -1263,6 +1287,47 @@ export function ReservationForm({
     : resourceOptions;
 
   const selectedResource = eligibleResources.find((r) => String(r.id) === resourceId);
+  const isAircraftBooking = Boolean(selectedResource?.type?.plane) && type !== "maintenance";
+  const groundedPilot = React.useMemo<OrganizationUser | null>(() => {
+    if (!isAircraftBooking) return null;
+    const allows = TYPE_REQUIREMENTS[type].allows;
+    const byId = new Map<string, OrganizationUser>();
+    for (const list of [studentsQ.data, rentersQ.data, instructorsQ.data]) {
+      for (const ou of list ?? []) byId.set(String(ou.id), ou);
+    }
+    const candidateIds: string[] = [];
+    if (isSelf && self && selfSide) candidateIds.push(String(self.orgUserId));
+    if (allows.includes("students")) {
+      if (effectiveStudentId) candidateIds.push(effectiveStudentId);
+      for (const id of extraStudentIds) if (id) candidateIds.push(id);
+    }
+    if (allows.includes("renters")) {
+      if (effectiveRenterId) candidateIds.push(effectiveRenterId);
+      for (const id of extraRenterIds) if (id) candidateIds.push(id);
+    }
+    if (allows.includes("instructors") && effectiveInstructorId) {
+      candidateIds.push(effectiveInstructorId);
+    }
+    for (const id of candidateIds) {
+      const member = byId.get(id);
+      if (member?.grounded) return member;
+    }
+    return null;
+  }, [
+    isAircraftBooking,
+    type,
+    isSelf,
+    self,
+    selfSide,
+    effectiveStudentId,
+    extraStudentIds,
+    effectiveRenterId,
+    extraRenterIds,
+    effectiveInstructorId,
+    studentsQ.data,
+    rentersQ.data,
+    instructorsQ.data,
+  ]);
   const bookingLocationId = resolveLocationId(selectedResource, locationsQ.data);
 
   //Which fleet request has to land before the picker means anything.
@@ -2139,8 +2204,8 @@ export function ReservationForm({
                     invalid={errorField === "res-counterpart"}
                     options={
                       counterpartSide === "instructors"
-                        ? partnerSortedOptions(instructorsQ.data)
-                        : partnerSortedOptions(studentsQ.data)
+                        ? partnerSortedOptions(instructorsQ.data, isAircraftBooking)
+                        : partnerSortedOptions(studentsQ.data, isAircraftBooking)
                     }
                     value={counterpartSide === "instructors" ? instructorId : studentId}
                     onChange={
@@ -2183,7 +2248,11 @@ export function ReservationForm({
                     id="res-primary-instructors"
                     invalid={errorField === "res-primary-instructors"}
                     options={[
-                      ...memberOptions(instructorsQ.data, assignedElsewhere("instructors")),
+                      ...memberOptions(
+                        instructorsQ.data,
+                        assignedElsewhere("instructors"),
+                        isAircraftBooking
+                      ),
                       ...help.extra,
                     ]}
                     value={instructorId}
@@ -2210,6 +2279,7 @@ export function ReservationForm({
                 invalid={errorField === "res-primary-students"}
                 error={errorField === "res-primary-students" ? error : null}
                 requirementHint={sideRequirementHint(type, "students", currentSideCounts)}
+                markGrounded={isAircraftBooking}
                 type={type}
                 roster={studentsQ.data}
                 primaryId={studentId}
@@ -2231,6 +2301,7 @@ export function ReservationForm({
                 invalid={errorField === "res-primary-renters"}
                 error={errorField === "res-primary-renters" ? error : null}
                 requirementHint={sideRequirementHint(type, "renters", currentSideCounts)}
+                markGrounded={isAircraftBooking}
                 type={type}
                 roster={rentersQ.data}
                 primaryId={renterId}
@@ -2281,6 +2352,54 @@ export function ReservationForm({
                   Solo has one pilot. To fly with an instructor, switch the type to Dual.
                 </p>
               )}
+            {groundedPilot && (() => {
+              const isSelfGrounded = isSelf && self != null && groundedPilot.id === self.orgUserId;
+              const unpaid = groundedPilot.groundedReason?.trim() === UNPAID_INVOICES_GROUNDED_REASON;
+              const pilotName = groundedPilot.user?.name?.trim() || "This pilot";
+              return (
+                <div
+                  role="status"
+                  className="flex items-start gap-2.5 rounded-lg border border-[color-mix(in_oklch,var(--destructive)_30%,transparent)] bg-[color-mix(in_oklch,var(--destructive)_10%,transparent)] p-3 text-sm sm:col-span-2"
+                >
+                  <Ban className="mt-0.5 size-4 shrink-0 text-destructive" />
+                  <div className="min-w-0 space-y-1">
+                    <p className="text-destructive">
+                      {isSelfGrounded ? (
+                        unpaid ? (
+                          <>
+                            <span className="font-medium">Your account is grounded</span> for unpaid
+                            invoices. Paying them lifts it.
+                          </>
+                        ) : (
+                          <>
+                            <span className="font-medium">Your account is grounded</span> from
+                            flying aircraft. Contact your school.
+                          </>
+                        )
+                      ) : unpaid ? (
+                        <>
+                          <span className="font-medium">{pilotName} is grounded</span> for unpaid
+                          invoices. Paying them lifts it.
+                        </>
+                      ) : (
+                        <>
+                          <span className="font-medium">{pilotName} is grounded</span> from flying
+                          aircraft and cannot be booked until lifted.
+                        </>
+                      )}
+                    </p>
+                    {isSelfGrounded && unpaid && (
+                      <Link
+                        to="/me/invoices"
+                        className="inline-block text-xs font-medium text-foreground underline underline-offset-2"
+                      >
+                        View invoices
+                      </Link>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
             {/* Where this student is in their syllabus, while the booking is still being
                 made. Full-width under the people row so it does not crowd the instructor
                 column. Both competitors surface this here, and it is the moment it is

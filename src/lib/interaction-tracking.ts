@@ -389,14 +389,17 @@ function sessionRoot(element: Element): Element | null {
 }
 
 /**
- * A search or filter box is not a form: typing in Search fleet and moving on is
- * browsing, and counting it filled `form_abandoned` with about 250 non-events a month.
+ * A search/filter box or date-picker navigation dropdown is not a form: typing in
+ * Search fleet or switching months in a calendar popover is browsing, and counting it
+ * filled `form_abandoned` with hundreds of non-events a month.
  */
 function isSearchField(element: Element): boolean {
   if (element.getAttribute("type") === "search") return true;
-  if (element.closest('[role="search"], [cmdk-root]')) return true;
+  if (element.closest('[role="search"], [cmdk-root], [data-slot="calendar"], .rdp-root')) {
+    return true;
+  }
   const hint = `${element.getAttribute("placeholder") ?? ""} ${element.getAttribute("aria-label") ?? ""}`;
-  return /^\s*(search|filter)\b/i.test(hint);
+  return /^\s*(search|filter)\b/i.test(hint) || /\bchoose the (month|year)\b/i.test(hint);
 }
 
 /**

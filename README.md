@@ -65,12 +65,12 @@ The full API surface this client is built against is documented in
 
 ## Deploy
 
-Hosted on **Vercel** (same place as the marketing site). Connect this repo in
-Vercel and set one environment variable:
+Hosted as static files in a private S3 bucket behind AWS CloudFront
+(`infra/prod/frontends.tf`, retired from Vercel on 2026-12-08). A push to `main`
+runs `.github/workflows/deploy.yml`, which builds the app with
+`VITE_API_URL=https://api.aerscheduler.com`, syncs `dist/` to S3, and
+invalidates CloudFront.
 
-```
-VITE_API_URL=https://api.aerscheduler.com
-```
-
-`vercel.json` sets the Vite framework preset and the SPA fallback rewrite so
-client-side routes resolve on refresh. Every push to `main` auto-deploys.
+SPA fallback routing, default CSP, and the country cookie are handled by
+CloudFront Functions; `/book` embed `frame-ancestors` headers are handled by the
+Lambda@Edge function bundled from `edge/book-csp.ts`.

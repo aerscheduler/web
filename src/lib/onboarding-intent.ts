@@ -64,7 +64,7 @@ export const HEARD_FROM_OPTIONS: {
   detailLabel?: string;
 }[] = [
   { id: "google", label: "Google search" },
-  { id: "ai", label: "ChatGPT / AI", detailLabel: "Which one?" },
+  { id: "ai", label: "ChatGPT, Claude, or another AI", detailLabel: "Which one?" },
   { id: "friend", label: "Friend or another organization", detailLabel: "Who should we thank?" },
   { id: "social", label: "Facebook or Instagram" },
   { id: "forum", label: "Aviation forum or Facebook group" },

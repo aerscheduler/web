@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   Banknote,
   CreditCard,
@@ -17,6 +18,7 @@ import {
   useConnectExistingStripe,
   useConnectStripe,
   useSetBillingCurrency,
+  useStripeAccountStatus,
   useStripeConnectOptions,
   useUpdateBilling,
   useOrgLedgerSettings,
@@ -944,14 +946,31 @@ function BillingConnectCard({
   onBillingOnChange: (next: boolean) => void;
 }) {
   const { roles } = useAuth();
+  const queryClient = useQueryClient();
   const update = useUpdateBilling();
   const connect = useConnectStripe();
   const connectExisting = useConnectExistingStripe();
   const canEdit = canManageBillingSettings(roles);
-  const options = useStripeConnectOptions({ enabled: canEdit && !billing.stripeAccountId });
-  const offerExisting = canEdit && !billing.stripeAccountId && options.data?.connectExisting === true;
+  const hasStripeAccount = Boolean(billing.stripeAccountId);
+  const options = useStripeConnectOptions({ enabled: canEdit && !hasStripeAccount });
+  const stripeStatus = useStripeAccountStatus({ enabled: canEdit && hasStripeAccount });
+  const offerExisting = canEdit && !hasStripeAccount && options.data?.connectExisting === true;
   const payoutsReady = billing.stripeEnabled;
+  const stripeVerifyingOnly =
+    hasStripeAccount &&
+    !payoutsReady &&
+    Boolean(stripeStatus.data) &&
+    stripeStatus.data!.due.length === 0 &&
+    stripeStatus.data!.pendingVerificationCount > 0;
   const [confirmOff, setConfirmOff] = useState(false);
+
+  // If live Stripe status confirms the account is ready while our cached billing row
+  // still says stripeEnabled = false (e.g. a delayed webhook), refresh billing right away.
+  useEffect(() => {
+    if (stripeStatus.data?.connected && !billing.stripeEnabled) {
+      void queryClient.invalidateQueries({ queryKey: ["billing"] });
+    }
+  }, [stripeStatus.data?.connected, billing.stripeEnabled, queryClient]);
   //Stripe rejected the connected account. Not a retryable failure, so it stays on the
   //card instead of in a toast the owner reads once and then presses the button again.
   const [rejected, setRejected] = useState<string | null>(null);
@@ -1026,11 +1045,19 @@ function BillingConnectCard({
           <div className="min-w-0 flex-1">
             <CardTitle className="flex flex-wrap items-center gap-2">
               Payouts
-              {payoutsReady && (
+              {payoutsReady ? (
                 <Badge variant="success">
                   <ShieldCheck className="size-3" /> Connected
                 </Badge>
-              )}
+              ) : stripeVerifyingOnly ? (
+                <Badge variant="outline" data-testid="billing-payouts-verifying-badge">
+                  Verifying
+                </Badge>
+              ) : hasStripeAccount ? (
+                <Badge variant="outline" data-testid="billing-payouts-incomplete-badge">
+                  Setup incomplete
+                </Badge>
+              ) : null}
             </CardTitle>
             <CardDescription>Collect card and ACH through Stripe. Billing stays off until this is connected.</CardDescription>
           </div>
@@ -1040,7 +1067,7 @@ function BillingConnectCard({
             <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
               <Button
                 type="button"
-                variant={payoutsReady ? "outline" : "default"}
+                variant={payoutsReady || stripeVerifyingOnly ? "outline" : "default"}
                 onClick={handleConnect}
                 disabled={!canEdit || connect.isPending}
                 className="w-full sm:w-auto"
@@ -1050,7 +1077,13 @@ function BillingConnectCard({
                 ) : (
                   <ExternalLink className="size-4" />
                 )}
-                {payoutsReady ? "Manage payouts" : "Connect payouts"}
+                {payoutsReady
+                  ? "Manage payouts"
+                  : stripeVerifyingOnly
+                    ? "View Stripe status"
+                    : hasStripeAccount
+                      ? "Finish Stripe setup"
+                      : "Connect payouts"}
               </Button>
               {/* Only before an account is attached: switching is Disconnect first. */}
               {offerExisting && (
@@ -1100,22 +1133,101 @@ function BillingConnectCard({
                 )}
               </p>
             )}
+            {hasStripeAccount && !payoutsReady && stripeStatus.data && (
+              <div
+                className="rounded-lg border bg-muted/40 p-3.5 text-sm"
+                data-testid="billing-stripe-requirements"
+              >
+                {stripeStatus.data.due.length > 0 ? (
+                  <div className="space-y-2">
+                    <p className="font-medium text-foreground">
+                      Stripe still needs {stripeStatus.data.due.length === 1 ? "one item" : "these details"} before payouts can turn on
+                    </p>
+                    <ul className="list-disc space-y-1 pl-5 text-muted-foreground">
+                      {stripeStatus.data.due.map((item) => (
+                        <li key={item.key}>{item.label}</li>
+                      ))}
+                    </ul>
+                    {stripeStatus.data.pendingVerificationCount > 0 && (
+                      <p className="text-xs text-muted-foreground">
+                        Other submitted details are already being verified by Stripe.
+                      </p>
+                    )}
+                  </div>
+                ) : stripeStatus.data.pendingVerificationCount > 0 ? (
+                  <div className="space-y-1">
+                    <p className="font-medium text-foreground">Stripe is verifying your details</p>
+                    <p className="text-muted-foreground">
+                      No action needed right now. Payouts turn on automatically once Stripe finishes review.
+                    </p>
+                  </div>
+                ) : null}
+              </div>
+            )}
+            {payoutsReady &&
+              stripeStatus.data &&
+              stripeStatus.data.chargesEnabled &&
+              !stripeStatus.data.payoutsEnabled && (
+                <div
+                  className="rounded-lg border bg-muted/40 p-3.5 text-sm"
+                  data-testid="billing-stripe-payouts-paused"
+                >
+                  <p className="font-medium text-foreground">
+                    Card charges are active, but bank payouts are paused
+                  </p>
+                  {stripeStatus.data.due.length > 0 ? (
+                    <ul className="mt-1.5 list-disc space-y-1 pl-5 text-muted-foreground">
+                      {stripeStatus.data.due.map((item) => (
+                        <li key={item.key}>{item.label}</li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="mt-1 text-muted-foreground">
+                      Open Manage payouts to check what Stripe needs to resume deposits.
+                    </p>
+                  )}
+                </div>
+              )}
           </div>
-          <div className="border-t pt-4">
+          <div className="space-y-3 border-t pt-4">
             <PreferenceToggle
               label="Billing enabled"
               description={
                 !payoutsReady
                   ? billingOn
                     ? "Payouts are not connected. Nothing will be charged until you reconnect."
-                    : "Connect payouts first. Nothing is charged until Stripe is connected."
-                  : "Charge for reservations, fees, and flight time."
+                    : hasStripeAccount
+                      ? "Finish Stripe setup above before turning billing on."
+                      : "Connect payouts first. Nothing is charged until Stripe is connected."
+                  : billingOn
+                    ? "Charge for reservations, fees, and flight time."
+                    : "Stripe is connected, but billing is still off. Turn this on when you are ready to charge members."
               }
               checked={billingOn}
               disabled={!canEdit || update.isPending || (!payoutsReady && !billingOn)}
               saving={update.isPending}
               onCheckedChange={requestEnable}
             />
+            {payoutsReady && !billingOn && canEdit && (
+              <div
+                className="flex flex-col gap-2.5 rounded-lg border bg-muted/40 px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between"
+                data-testid="billing-ready-to-enable"
+              >
+                <p className="text-sm text-muted-foreground">
+                  Flights will close out without raising invoices until billing is turned on.
+                </p>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => requestEnable(true)}
+                  disabled={update.isPending}
+                  className="w-full shrink-0 sm:w-auto"
+                >
+                  {update.isPending && <Loader2 className="size-3.5 animate-spin" />}
+                  Turn billing on
+                </Button>
+              </div>
+            )}
           </div>
         </CardContent>
       </Card>

@@ -501,6 +501,21 @@ export interface MultiDayReadiness {
   suggestedFrom?: string;
 }
 
+export interface StripeRequirementItem {
+  key: string;
+  label: string;
+}
+
+export interface StripeAccountStatus {
+  connected: boolean;
+  chargesEnabled: boolean;
+  payoutsEnabled: boolean;
+  disabledReason: string | null;
+  due: StripeRequirementItem[];
+  pendingVerificationCount: number;
+  deadline: string | null;
+}
+
 export interface OrganizationBillingSettings {
   id: number;
   enabled: boolean;

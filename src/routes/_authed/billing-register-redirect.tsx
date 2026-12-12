@@ -69,7 +69,7 @@ function BillingRegisterRedirectPage() {
     if (refusal) {
       settled.current = true;
       toast.error(refusal);
-      void navigate({ to: "/settings", replace: true });
+      void navigate({ to: "/settings", search: { tab: "billing" }, replace: true });
       return;
     }
     if (billing.isPending || billing.isFetching) return;
@@ -89,18 +89,23 @@ function BillingRegisterRedirectPage() {
 
     // Settings reads the same ["billing"] key, make sure it renders what we just saw.
     void queryClient.invalidateQueries({ queryKey: ["billing"] });
+    void queryClient.invalidateQueries({ queryKey: ["stripeAccountStatus"] });
 
     if (billing.isError) {
-      toast.error("We couldn't confirm your payout setup. Check Settings → Billing.");
+      toast.error("We couldn't confirm your payout setup. Check Settings -> Billing.");
     } else if (connected) {
-      toast.success("Payouts connected. You can accept card payments now.");
+      if (billing.data?.enabled) {
+        toast.success("Payouts connected. You can accept card payments now.");
+      } else {
+        toast.success("Payouts connected. Turn on Billing enabled when you're ready to charge members.");
+      }
     } else if (!billing.data) {
       toast.info("Payout setup hasn't started yet. Connect Stripe to accept payments.");
     } else {
-      toast.warning("Your payout setup isn't finished, reconnect to complete it.");
+      toast.warning("Stripe setup isn't finished yet. Check the remaining items on Billing.");
     }
 
-    void navigate({ to: "/settings", replace: true });
+    void navigate({ to: "/settings", search: { tab: "billing" }, replace: true });
   }, [billing, attempt, navigate, queryClient, refusal]);
 
   return (

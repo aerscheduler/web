@@ -137,6 +137,7 @@ import type {
   OrgUserPreferences,
   Organization,
   OrganizationBillingSettings,
+  StripeAccountStatus,
   OrganizationLedgerSettings,
   OrganizationRating,
   OrganizationUser,
@@ -2388,6 +2389,16 @@ export function useStripeConnectOptions(opts?: QueryOpts) {
   });
 }
 
+/** Live Stripe Connect setup/verification status (remaining due items, paused payouts). */
+export function useStripeAccountStatus(opts?: QueryOpts) {
+  return useQuery({
+    queryKey: ["stripeAccountStatus"],
+    queryFn: () => api<StripeAccountStatus | null>("/stripe/account/status"),
+    staleTime: 60_000,
+    ...opts,
+  });
+}
+
 /**
  * Start connecting a Stripe account the organization already has: returns Stripe's sign-in
  * page. With credentials, because the server binds the connect to this browser by cookie.
@@ -2406,6 +2417,7 @@ export function useDisconnectStripe() {
     onSettled: () => {
       void qc.invalidateQueries({ queryKey: ["billing"] });
       void qc.invalidateQueries({ queryKey: ["stripeDisconnectCheck"] });
+      void qc.invalidateQueries({ queryKey: ["stripeAccountStatus"] });
       void qc.invalidateQueries({ queryKey: ["billingCurrency"] });
     },
   });

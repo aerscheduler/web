@@ -321,20 +321,38 @@
   .tnum {
     font-variant-numeric: tabular-nums;
   }
-  /* Ledger receipt print: only the receipt body, not the rest of the console. */
+  /* Ledger receipt print & Checkride Binder print. */
   @media print {
-    body * {
+    body:has([data-print-receipt]) * {
       visibility: hidden;
     }
-    [data-print-receipt],
-    [data-print-receipt] * {
+    body:has([data-print-receipt]) [data-print-receipt],
+    body:has([data-print-receipt]) [data-print-receipt] * {
       visibility: visible;
     }
-    [data-print-receipt] {
+    body:has([data-print-receipt]) [data-print-receipt] {
       position: absolute;
       inset: 0;
       width: 100%;
       padding: 0;
+    }
+    body:has([data-print-binder]),
+    html:has([data-print-binder]) {
+      height: auto !important;
+      overflow: visible !important;
+      background: white !important;
+    }
+    body:has([data-print-binder]) [data-slot="sidebar"],
+    body:has([data-print-binder]) [data-slot="sidebar-gap"],
+    body:has([data-print-binder]) [data-testid="whats-new-card"],
+    body:has([data-print-binder]) [data-messages-dock],
+    body:has([data-print-binder]) [data-demo-banner],
+    body:has([data-print-binder]) [data-impersonation-banner] {
+      display: none !important;
+    }
+    body:has([data-print-binder]) [data-print-binder] {
+      display: block !important;
+      width: 100% !important;
     }
   }
   @media (prefers-reduced-motion: reduce) {

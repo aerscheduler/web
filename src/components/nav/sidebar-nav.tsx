@@ -46,7 +46,7 @@ export function SidebarNav() {
   const { roles, organization, outsideOwner, orgUserId } = useAuth();
   const orgId = organization?.id ?? null;
   const prefs = useNavPrefs(orgId);
-  const ledgerQ = useOrgLedgerSettings({ enabled: !outsideOwner });
+  const ledgerQ = useOrgLedgerSettings({ enabled: !outsideOwner && organization != null });
   const ledgerBilling = ledgerQ.data?.enabled === true;
 
   // Somebody who only fixes aircraft gets Invoices and Currencies only when there is something
@@ -59,11 +59,21 @@ export function SidebarNav() {
   const hasBills = (billsQ.data?.length ?? 0) > 0 || (accountQ.data?.balanceCents ?? 0) !== 0;
   const hasCurrencies = (currenciesQ.data?.length ?? 0) > 0;
 
-  // An aircraft owner from outside the organization sees none of the school's pages.
-  const operations = React.useMemo(() => (outsideOwner ? [] : operationsNav(roles)), [roles, outsideOwner]);
+  // An aircraft owner from outside the organization (or a standalone personal pilot) sees none of the school's pages.
+  const operations = React.useMemo(
+    () => (outsideOwner || organization == null ? [] : operationsNav(roles)),
+    [roles, outsideOwner, organization]
+  );
   const you = React.useMemo(
-    () => youNav(roles, { ledgerBilling, outsideOwner, hasBills, hasCurrencies }),
-    [roles, ledgerBilling, outsideOwner, hasBills, hasCurrencies]
+    () =>
+      youNav(roles, {
+        ledgerBilling,
+        outsideOwner,
+        hasOrganization: organization != null,
+        hasBills,
+        hasCurrencies,
+      }),
+    [roles, ledgerBilling, outsideOwner, organization, hasBills, hasCurrencies]
   );
   const ordered = React.useMemo(
     () => mergeNavOrder(operations, prefs.order),

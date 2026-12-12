@@ -182,7 +182,7 @@ function readSaved(key: string): DockState {
 }
 
 export function MessagesDockProvider({ children }: { children: React.ReactNode }) {
-  const { orgUserId } = useAuth();
+  const { organization, orgUserId } = useAuth();
   const key = storageKey(orgUserId);
   const [state, setState] = React.useState<DockState>(() => readSaved(key));
   // A different membership (organization switch, demo role switch): its own saved place.
@@ -202,21 +202,27 @@ export function MessagesDockProvider({ children }: { children: React.ReactNode }
 
   const value = React.useMemo<DockCtx>(
     () => ({
-      openMessages: (conversationId, opts) =>
+      openMessages: (conversationId, opts) => {
+        if (!organization) return;
         morph(() =>
           flushSync(() =>
             setState({ open: !opts?.expanded, expanded: opts?.expanded === true, conversationId: conversationId ?? null })
           )
-        ),
+        );
+      },
       closeMessages: () => morph(() => flushSync(() => setState(closed))),
     }),
-    []
+    [organization]
   );
 
   return (
     <Ctx.Provider value={value}>
       {children}
-      <MessagesDock state={state} setState={setState} />
+      {organization ? (
+        <div data-messages-dock className="print:hidden">
+          <MessagesDock state={state} setState={setState} />
+        </div>
+      ) : null}
     </Ctx.Provider>
   );
 }

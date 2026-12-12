@@ -2,28 +2,39 @@ import { useMemo, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import {
   BookOpen,
-  Building2,
   CalendarDays,
+  ChevronDown,
   Clock,
+  Compass,
   Download,
+  FileCheck2,
   GraduationCap,
   Loader2,
   Plane,
+  Plus,
   Receipt,
+  ShieldCheck,
+  Upload,
   UserCheck,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
 import { useRealtime } from "@/lib/realtime";
 import {
+  aircraftFilterKey,
+  buildForeFlightCsv,
+  buildMyFlightbookCsv,
   downloadFlightLogCsv,
   entryTotalTenths,
   filterFlightLogEntries,
   formatTenthsHours,
   sortFlightLogEntries,
+  triggerCsvDownload,
   useMyFlightLog,
+  usePendingFlightLogSignatures,
   type FlightLogCsvFormat,
   type FlightLogEntry,
+  type FlightLogScope,
 } from "@/lib/flight-log";
 import {
   asFacetStrings,
@@ -35,6 +46,7 @@ import { formatDate, formatMoney } from "@/lib/utils";
 import { PageHeader } from "@/components/page-header";
 import { StatCard, StatGrid } from "@/components/stat-card";
 import { TableView } from "@/components/table-view";
+import { RAIL_ROW, SectionRail, type RailItem, type RailSection } from "@/components/section-rail";
 import { ListSearchBar, type FacetDef } from "@/components/list-filters";
 import {
   GroupByMenu,
@@ -49,19 +61,44 @@ import {
 import { EmptyState, ErrorState, emptyFillClass } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { FlightLogEntryDialog } from "@/components/logbook/flight-log-entry-dialog";
+import { FlightLogImportDialog } from "@/components/logbook/flight-log-import-dialog";
+import { FaaCurrencyPanel } from "@/components/logbook/faa-currency-panel";
+import { Iacra8710Panel } from "@/components/logbook/iacra-8710-panel";
+import { PendingSignaturesPanel } from "@/components/logbook/pending-signatures-panel";
 
-export const FACET_KEYS = ["type", "resourceId", "dateRange"] as const;
+export const FACET_KEYS = ["type", "resourceId", "source", "signed", "dateRange"] as const;
+
+type LogbookTab = "flights" | "currency" | "8710" | "signatures";
 
 export const Route = createFileRoute("/_authed/me/logbook")({
-  validateSearch: (s) => validateListSearch(s, [...FACET_KEYS]),
+  validateSearch: (s) => {
+    const base = validateListSearch(s, [...FACET_KEYS]);
+    const rawTab = typeof s.tab === "string" ? s.tab : undefined;
+    const tab: LogbookTab | undefined =
+      rawTab === "flights" ||
+      rawTab === "currency" ||
+      rawTab === "8710" ||
+      rawTab === "signatures"
+        ? rawTab
+        : undefined;
+    return { ...base, ...(tab ? { tab } : {}) };
+  },
   component: MyFlightLogPage,
 });
 
-type LogGroupBy = "month" | "aircraft" | "type" | "none";
+type LogGroupBy = "month" | "aircraft" | "category" | "type" | "none";
 
 const GROUP_BY_OPTIONS: { value: LogGroupBy; label: string }[] = [
   { value: "month", label: "Month" },
   { value: "aircraft", label: "Aircraft" },
+  { value: "category", label: "Category / Class" },
   { value: "type", label: "Type" },
   { value: "none", label: "None" },
 ];
@@ -75,6 +112,18 @@ const TYPE_OPTIONS = [
   { value: "solo", label: "Solo / Rental" },
   { value: "sim", label: "Simulator" },
   { value: "ground", label: "Ground" },
+];
+
+const SOURCE_OPTIONS = [
+  { value: "reservation", label: "AerScheduler" },
+  { value: "manual", label: "Manual" },
+  { value: "imported", label: "Imported CSV" },
+];
+
+const SIGNED_OPTIONS = [
+  { value: "signed", label: "CFI signed" },
+  { value: "pending", label: "Signature requested" },
+  { value: "unsigned", label: "Unsigned" },
 ];
 
 const TYPE_HUE: Record<string, string> = {
@@ -120,28 +169,45 @@ function meterSummary(entry: FlightLogEntry): string | null {
 
 const COLUMNS: ListTableColumn[] = [
   { id: "aircraft", header: "Aircraft", width: "11rem", sortable: true },
-  { id: "crew", header: "Crew", width: "10rem", sortable: true },
-  { id: "hours", header: "Time", width: "7.5rem", align: "end", narrow: "keep", sortable: true },
-  { id: "invoice", header: "Invoice", width: "6.5rem", align: "end", sortable: true },
+  { id: "route", header: "Route / Details", width: "11rem", sortable: true },
+  { id: "hours", header: "Time", width: "8rem", align: "end", narrow: "keep", sortable: true },
+  { id: "invoice", header: "Status", width: "7rem", align: "end", sortable: true },
 ];
 
-function entryRow(entry: FlightLogEntry): ListTableRow {
+function entryRow(
+  entry: FlightLogEntry,
+  onOpen: (e: FlightLogEntry) => void,
+  activeOrgId: number | null
+): ListTableRow {
   const tenths = entryTotalTenths(entry);
   const meters = meterSummary(entry);
   const hue = TYPE_HUE[entry.type.toLowerCase()] ?? "var(--res-dual)";
   const aircraftLine = entry.tailNumber ?? "Ground session";
-  const locationLine = [entry.makeModel, entry.locationIcao ?? entry.locationName]
-    .filter(Boolean)
-    .join(" · ");
+  const modelLine = [entry.makeModel, entry.categoryClass].filter(Boolean).join(" · ");
 
   const subtitleParts: string[] = [];
   if (entry.lessonName) subtitleParts.push(entry.lessonName);
+  if (entry.instructorName && entry.roleOnFlight !== "instructor") {
+    subtitleParts.push(`CFI: ${entry.instructorName}`);
+  } else if (entry.studentName && entry.roleOnFlight === "instructor") {
+    subtitleParts.push(`Student: ${entry.studentName}`);
+  }
   if (entry.notes) subtitleParts.push(entry.notes);
   if (meters) subtitleParts.push(meters);
 
+  const subMetrics: string[] = [];
+  if (entry.nightTenths > 0) subMetrics.push(`${formatTenthsHours(entry.nightTenths)} nt`);
+  if (entry.crossCountryTenths > 0) subMetrics.push(`${formatTenthsHours(entry.crossCountryTenths)} xc`);
+  const inst = entry.actualInstrumentTenths + entry.simulatedInstrumentTenths;
+  if (inst > 0) subMetrics.push(`${formatTenthsHours(inst)} inst`);
+  if (entry.approachCount > 0) subMetrics.push(`${entry.approachCount} app`);
+  const landings = entry.dayLandingsFullStop + entry.nightLandingsFullStop;
+  if (landings > 0) subMetrics.push(`${landings} ldg`);
+
   return {
-    id: String(entry.reservationId),
-    label: `${formatDate(entry.start, "MMM d, yyyy")} ${aircraftLine}`,
+    id: entry.entryKey,
+    label: `${formatDate(`${entry.date}T12:00:00.000Z`, "MMM d, yyyy")} ${aircraftLine}`,
+    onOpen: () => onOpen(entry),
     leading: (
       <span
         className="inline-block size-2 shrink-0 rounded-full"
@@ -151,14 +217,27 @@ function entryRow(entry: FlightLogEntry): ListTableRow {
     ),
     title: (
       <span className="tabular-nums font-medium">
-        {formatDate(entry.start, "MMM d, yyyy")}
+        {formatDate(`${entry.date}T12:00:00.000Z`, "MMM d, yyyy")}
       </span>
     ),
     tags: (
       <>
         <ListTag>{typeLabel(entry.type)}</ListTag>
+        {entry.signature?.signedAt ? (
+          <ListTag className="text-emerald-700 dark:text-emerald-400">Signed</ListTag>
+        ) : entry.signature?.requestedAt ? (
+          <ListTag>Sig pending</ListTag>
+        ) : null}
+        {entry.isFlightReview ? <ListTag>BFR</ListTag> : null}
+        {entry.isIpc ? <ListTag>IPC</ListTag> : null}
+        {entry.isCheckride ? <ListTag>Checkride</ListTag> : null}
         {entry.lessonGrade ? <ListTag>{entry.lessonGrade}</ListTag> : null}
-        {entry.roleOnFlight === "instructor" ? <ListTag>Instructor</ListTag> : null}
+        {entry.source === "manual" ? <ListTag>Personal</ListTag> : null}
+        {entry.source === "foreflight" ||
+        entry.source === "myflightbook" ||
+        entry.source === "generic" ? (
+          <ListTag>Imported</ListTag>
+        ) : null}
       </>
     ),
     subtitle: subtitleParts.length > 0 ? subtitleParts.join(" · ") : undefined,
@@ -166,17 +245,20 @@ function entryRow(entry: FlightLogEntry): ListTableRow {
       aircraft: (
         <span className="truncate">
           <span className="font-medium text-foreground">{aircraftLine}</span>
-          {locationLine ? (
-            <span className="text-muted-foreground"> · {locationLine}</span>
-          ) : null}
+          {modelLine ? <span className="text-muted-foreground"> · {modelLine}</span> : null}
         </span>
       ),
-      crew: entry.instructorName ? (
-        <span className="truncate">CFI: {entry.instructorName}</span>
-      ) : entry.studentName && entry.roleOnFlight === "instructor" ? (
-        <span className="truncate">Student: {entry.studentName}</span>
-      ) : (
-        <span className="text-muted-foreground">PIC / Solo</span>
+      route: (
+        <div className="truncate text-xs">
+          <div className="truncate font-medium text-foreground">
+            {entry.route ?? entry.locationIcao ?? entry.locationName ?? "-"}
+          </div>
+          {subMetrics.length > 0 ? (
+            <div className="truncate text-[11px] text-muted-foreground tabular-nums">
+              {subMetrics.join(" · ")}
+            </div>
+          ) : null}
+        </div>
       ),
       hours: (
         <div className="tabular-nums text-right">
@@ -189,12 +271,19 @@ function entryRow(entry: FlightLogEntry): ListTableRow {
         </div>
       ),
       invoice:
-        entry.invoiceId != null ? (
+        entry.signature?.signedAt ? (
+          <span className="inline-flex items-center justify-end gap-1 text-xs font-medium text-emerald-700 dark:text-emerald-400">
+            <ShieldCheck className="size-3.5" aria-hidden />
+            Signed
+          </span>
+        ) : entry.invoiceId != null &&
+          activeOrgId != null &&
+          entry.organizationId === activeOrgId ? (
           <Link
             to="/me/invoices"
             search={{ tab: "invoices", invoice: entry.invoiceId }}
             onClick={(e) => e.stopPropagation()}
-            className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline tabular-nums"
+            className="inline-flex items-center justify-end gap-1 text-xs font-medium text-primary hover:underline tabular-nums"
           >
             <Receipt className="size-3.5" aria-hidden />
             {entry.invoiceTotalCents != null
@@ -202,23 +291,28 @@ function entryRow(entry: FlightLogEntry): ListTableRow {
               : "Invoice"}
           </Link>
         ) : (
-          <span className="text-muted-foreground">-</span>
+          <span className="text-xs text-muted-foreground">Edit</span>
         ),
     },
   };
 }
 
-function buildGroups(entries: FlightLogEntry[], groupBy: LogGroupBy): ListTableGroup[] {
+function buildGroups(
+  entries: FlightLogEntry[],
+  groupBy: LogGroupBy,
+  onOpen: (e: FlightLogEntry) => void,
+  activeOrgId: number | null
+): ListTableGroup[] {
   if (entries.length === 0) return [];
   if (groupBy === "none") {
     const total = entries.reduce((sum, e) => sum + entryTotalTenths(e), 0);
     return [
       {
         id: "all",
-        label: "Completed flights",
+        label: "Logged flights",
         count: entries.length,
         summary: <span className="tabular-nums">{formatTenthsHours(total)} hr</span>,
-        rows: entries.map(entryRow),
+        rows: entries.map((e) => entryRow(e, onOpen, activeOrgId)),
       },
     ];
   }
@@ -232,12 +326,15 @@ function buildGroups(entries: FlightLogEntry[], groupBy: LogGroupBy): ListTableG
     let label: string;
     let marker: React.ReactNode;
     if (groupBy === "aircraft") {
-      id = e.resourceId != null ? `ac-${e.resourceId}` : "ac-none";
+      id = aircraftFilterKey(e);
       label = e.tailNumber
         ? e.makeModel
           ? `${e.tailNumber} (${e.makeModel})`
           : e.tailNumber
         : "Ground / No aircraft";
+    } else if (groupBy === "category") {
+      id = `cat-${e.categoryClass}`;
+      label = e.categoryClass;
     } else if (groupBy === "type") {
       const k = e.type.toLowerCase();
       id = `type-${k}`;
@@ -251,7 +348,7 @@ function buildGroups(entries: FlightLogEntry[], groupBy: LogGroupBy): ListTableG
       );
     } else {
       id = e.date.slice(0, 7);
-      label = formatDate(e.start, "MMMM yyyy");
+      label = formatDate(`${e.date}T12:00:00.000Z`, "MMMM yyyy");
     }
     const existing = map.get(id);
     if (existing) {
@@ -269,13 +366,13 @@ function buildGroups(entries: FlightLogEntry[], groupBy: LogGroupBy): ListTableG
       marker: g.marker,
       count: g.items.length,
       summary: <span className="tabular-nums">{formatTenthsHours(total)} hr</span>,
-      rows: g.items.map(entryRow),
+      rows: g.items.map((e) => entryRow(e, onOpen, activeOrgId)),
     };
   });
 }
 
 function MyFlightLogPage() {
-  const { organization } = useAuth();
+  const { user, organization, roles, isStaff } = useAuth();
   useRealtime({
     enabled: organization?.id != null,
     channels: ["schedule"],
@@ -284,6 +381,8 @@ function MyFlightLogPage() {
 
   const routeSearch = Route.useSearch();
   const navigate = Route.useNavigate();
+  const activeTab: LogbookTab = routeSearch.tab ?? "flights";
+
   const { search, setSearch, debouncedQ, facets, setFacets } = useListQueryState({
     storageKey: "me-logbook",
     search: routeSearch,
@@ -291,6 +390,7 @@ function MyFlightLogPage() {
     facetKeys: [...FACET_KEYS],
   });
 
+  const [scope, setScope] = useState<FlightLogScope>("all");
   const [groupByRaw, setGroupBy] = usePersistedState<LogGroupBy>(
     "view:me-logbook-group",
     "month"
@@ -299,17 +399,31 @@ function MyFlightLogPage() {
   const [sort, setSort] = useState<ListTableSort | null>(null);
   const [exporting, setExporting] = useState<FlightLogCsvFormat | null>(null);
 
-  const logQ = useMyFlightLog(undefined, { enabled: organization != null });
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editingEntry, setEditingEntry] = useState<FlightLogEntry | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+
+  const canSignEntries =
+    organization != null && (isStaff || roles.includes("instructor"));
+
+  const logQ = useMyFlightLog(
+    { scope: organization ? scope : "all" },
+    { enabled: user != null }
+  );
+  const pendingSigQ = usePendingFlightLogSignatures({ enabled: canSignEntries });
 
   const entries = useMemo(() => logQ.data?.entries ?? [], [logQ.data?.entries]);
   const summary = logQ.data?.summary;
   const byAircraft = useMemo(() => logQ.data?.byAircraft ?? [], [logQ.data?.byAircraft]);
+  const pendingSignatures = pendingSigQ.data ?? [];
 
   const selectedTypes = useMemo(() => asFacetStrings(facets.type), [facets.type]);
   const selectedResources = useMemo(
     () => asFacetStrings(facets.resourceId),
     [facets.resourceId]
   );
+  const selectedSources = useMemo(() => asFacetStrings(facets.source), [facets.source]);
+  const selectedSigned = useMemo(() => asFacetStrings(facets.signed), [facets.signed]);
 
   const facetDefs = useMemo<FacetDef[]>(
     () => [
@@ -328,10 +442,26 @@ function MyFlightLogPage() {
         allLabel: "All aircraft",
         multiple: true,
         options: byAircraft.map((ac) => ({
-          value: String(ac.resourceId),
+          value: aircraftFilterKey(ac),
           label: ac.tailNumber,
           hint: ac.makeModel ?? undefined,
         })),
+      },
+      {
+        kind: "select",
+        key: "source",
+        label: "Source",
+        allLabel: "All sources",
+        multiple: true,
+        options: SOURCE_OPTIONS,
+      },
+      {
+        kind: "select",
+        key: "signed",
+        label: "Signature",
+        allLabel: "Any signature",
+        multiple: true,
+        options: SIGNED_OPTIONS,
       },
       {
         kind: "dateRange",
@@ -347,15 +477,37 @@ function MyFlightLogPage() {
       q: debouncedQ,
       types: selectedTypes,
       resourceIds: selectedResources,
+      sources: selectedSources,
+      signed: selectedSigned,
       from: facets.startDate,
       to: facets.endDate,
     });
     return sortFlightLogEntries(filtered, sort);
-  }, [entries, debouncedQ, selectedTypes, selectedResources, facets.startDate, facets.endDate, sort]);
+  }, [
+    entries,
+    debouncedQ,
+    selectedTypes,
+    selectedResources,
+    selectedSources,
+    selectedSigned,
+    facets.startDate,
+    facets.endDate,
+    sort,
+  ]);
+
+  function openNewFlight() {
+    setEditingEntry(null);
+    setEditorOpen(true);
+  }
+
+  function openEditFlight(entry: FlightLogEntry) {
+    setEditingEntry(entry);
+    setEditorOpen(true);
+  }
 
   const groups = useMemo(
-    () => buildGroups(filteredEntries, groupBy),
-    [filteredEntries, groupBy]
+    () => buildGroups(filteredEntries, groupBy, openEditFlight, organization?.id ?? null),
+    [filteredEntries, groupBy, organization?.id]
   );
 
   const filteredTotalTenths = useMemo(
@@ -367,6 +519,8 @@ function MyFlightLogPage() {
     Boolean(debouncedQ) ||
     selectedTypes.length > 0 ||
     selectedResources.length > 0 ||
+    selectedSources.length > 0 ||
+    selectedSigned.length > 0 ||
     Boolean(facets.startDate) ||
     Boolean(facets.endDate);
 
@@ -375,27 +529,46 @@ function MyFlightLogPage() {
     setFacets({});
   }
 
-  function toggleAircraftPill(resourceId: number) {
-    const key = String(resourceId);
+  function toggleAircraftPill(key: string) {
     const next = selectedResources.includes(key)
       ? selectedResources.filter((v) => v !== key)
       : [...selectedResources, key];
     setFacets({ ...facets, resourceId: next.length ? next : undefined });
   }
 
+  function pickTab(next: string) {
+    void navigate({
+      search: (prev) => ({ ...prev, tab: next as LogbookTab }),
+      replace: true,
+    });
+  }
+
   async function handleExport(format: FlightLogCsvFormat) {
     setExporting(format);
     try {
-      await downloadFlightLogCsv(
-        format,
-        {
-          from: facets.startDate,
-          to: facets.endDate,
-          resourceId:
-            selectedResources.length === 1 ? Number(selectedResources[0]) : undefined,
-        },
-        filteredEntries
-      );
+      const hasClientOnlyFilters =
+        Boolean(debouncedQ) ||
+        selectedTypes.length > 0 ||
+        selectedSources.length > 0 ||
+        selectedSigned.length > 0 ||
+        selectedResources.length > 0;
+      if (hasClientOnlyFilters) {
+        const csv =
+          format === "myflightbook"
+            ? buildMyFlightbookCsv(filteredEntries)
+            : buildForeFlightCsv(filteredEntries);
+        triggerCsvDownload(`aerscheduler-flight-log-${format}.csv`, csv);
+      } else {
+        await downloadFlightLogCsv(
+          format,
+          {
+            scope: organization ? scope : "all",
+            from: facets.startDate,
+            to: facets.endDate,
+          },
+          filteredEntries
+        );
+      }
       toast.success(
         format === "foreflight"
           ? "ForeFlight Logbook CSV downloaded."
@@ -408,236 +581,384 @@ function MyFlightLogPage() {
     }
   }
 
-  if (!organization) {
-    return (
-      <TableView>
-        <TableView.Header>
-          <PageHeader
-            title="Flight log"
-            subtitle="Your completed flights, hours summary, and digital logbook exports."
-          />
-        </TableView.Header>
-        <Card className={`${emptyFillClass} p-0`}>
-          <EmptyState
-            icon={Building2}
-            title="No active organization"
-            body="Join or select a flight school to see your completed flights and export them to ForeFlight or MyFlightbook."
-            docs="join-a-school"
-          />
-        </Card>
-      </TableView>
-    );
-  }
+  const railSections = useMemo<RailSection[]>(() => {
+    const items: RailItem[] = [
+      {
+        value: "flights",
+        label: "Flights",
+        icon: BookOpen,
+        count: summary && summary.flightCount > 0 ? summary.flightCount : undefined,
+      },
+      {
+        value: "currency",
+        label: "FAA Currency",
+        icon: Compass,
+      },
+      {
+        value: "8710",
+        label: "IACRA 8710-1",
+        icon: FileCheck2,
+      },
+    ];
+    if (canSignEntries || pendingSignatures.length > 0) {
+      items.push({
+        value: "signatures",
+        label: "CFI Signatures",
+        icon: ShieldCheck,
+        count: pendingSignatures.length > 0 ? pendingSignatures.length : undefined,
+      });
+    }
+    return [{ label: "Logbook", items }];
+  }, [summary, canSignEntries, pendingSignatures.length]);
 
   const isEmpty = !logQ.isPending && !logQ.isError && entries.length === 0;
 
   return (
-    <TableView data-doc-shot="me-logbook">
-      <TableView.Header>
+    <TableView data-doc-shot="me-logbook" className="gap-4 print:block print:h-auto">
+      <TableView.Header className="print:hidden">
         <PageHeader
           title="Flight log"
-          subtitle="Completed flights, hours by aircraft, and one-click ForeFlight or MyFlightbook CSV export."
-          actions={
-            !isEmpty && !logQ.isPending ? (
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={exporting !== null}
-                  onClick={() => void handleExport("foreflight")}
-                >
-                  {exporting === "foreflight" ? (
-                    <Loader2 className="size-4 animate-spin" />
-                  ) : (
-                    <Download className="size-4" />
-                  )}
-                  Export ForeFlight CSV
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={exporting !== null}
-                  onClick={() => void handleExport("myflightbook")}
-                >
-                  {exporting === "myflightbook" ? (
-                    <Loader2 className="size-4 animate-spin" />
-                  ) : (
-                    <Download className="size-4" />
-                  )}
-                  Export MyFlightbook CSV
-                </Button>
-              </div>
-            ) : undefined
+          subtitle={
+            organization
+              ? "Your career pilot logbook: AerScheduler flights, manual entries, CSV imports, live FAA currency, and IACRA 8710-1."
+              : "Your personal pilot logbook: log flights, import ForeFlight or MyFlightbook CSVs, and track live FAA currency and IACRA 8710-1."
           }
-        />
+          actions={
+            <div className="flex flex-wrap items-center gap-2 print:hidden">
+              {organization ? (
+                <div className="inline-flex rounded-lg border bg-muted/40 p-0.5 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => setScope("all")}
+                    className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
+                      scope === "all"
+                        ? "bg-background text-foreground shadow-xs"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    All career
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setScope("org")}
+                    className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
+                      scope === "org"
+                        ? "bg-background text-foreground shadow-xs"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    This school
+                  </button>
+                </div>
+              ) : null}
 
-        {!logQ.isError && !isEmpty && (
-          <StatGrid>
-            <StatCard
-              label="Total flight hours"
-              value={summary ? `${formatTenthsHours(summary.totalTenths)} hr` : "0.0 hr"}
-              hint={
-                summary
-                  ? `${summary.flightCount} logged ${summary.flightCount === 1 ? "session" : "sessions"}`
-                  : undefined
-              }
-              icon={Clock}
-              loading={logQ.isPending}
-            />
-            <StatCard
-              label="Dual"
-              value={summary ? `${formatTenthsHours(summary.dualTenths)} hr` : "0.0 hr"}
-              hint={
-                summary && summary.groundTenths > 0
-                  ? `${formatTenthsHours(summary.groundTenths)} hr ground`
-                  : "Dual instruction"
-              }
-              icon={GraduationCap}
-              loading={logQ.isPending}
-            />
-            <StatCard
-              label="Solo / PIC"
-              value={summary ? `${formatTenthsHours(summary.soloTenths)} hr` : "0.0 hr"}
-              hint={
-                summary && summary.simTenths > 0
-                  ? `${formatTenthsHours(summary.simTenths)} hr simulator`
-                  : "Solo and rental flights"
-              }
-              icon={UserCheck}
-              loading={logQ.isPending}
-            />
-            <StatCard
-              label="Last 30 days"
-              value={summary ? `${formatTenthsHours(summary.last30DaysTenths)} hr` : "0.0 hr"}
-              hint={
-                summary
-                  ? `${formatTenthsHours(summary.last90DaysTenths)} hr in last 90 days`
-                  : undefined
-              }
-              icon={CalendarDays}
-              accent="success"
-              loading={logQ.isPending}
-            />
-          </StatGrid>
-        )}
-
-        {!logQ.isPending && !logQ.isError && byAircraft.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-              <Plane className="size-3.5" aria-hidden /> Hours by aircraft:
-            </span>
-            {byAircraft.map((ac) => {
-              const active = selectedResources.includes(String(ac.resourceId));
-              return (
-                <button
-                  key={ac.resourceId}
-                  type="button"
-                  onClick={() => toggleAircraftPill(ac.resourceId)}
-                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
-                    active
-                      ? "border-primary bg-primary/10 text-primary"
-                      : "bg-card text-foreground hover:bg-muted/50"
-                  }`}
-                >
-                  <span>{ac.tailNumber}</span>
-                  {ac.makeModel && (
-                    <span className="hidden text-muted-foreground sm:inline">{ac.makeModel}</span>
-                  )}
-                  <span className="tabular-nums font-semibold">
-                    {formatTenthsHours(ac.totalTenths)} hr
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        {!logQ.isPending && !logQ.isError && !isEmpty && (
-          <ListSearchBar
-            value={search}
-            onChange={setSearch}
-            placeholder="Search tail, instructor, airport, lesson, notes..."
-            aria-label="Search flight log"
-            facets={facetDefs}
-            filterValues={facets}
-            onFilterChange={setFacets}
-          />
-        )}
-      </TableView.Header>
-
-      {logQ.isPending ? (
-        <ListTableSkeleton columns={COLUMNS} className="min-h-0 flex-1" />
-      ) : logQ.isError ? (
-        <Card className={emptyFillClass}>
-          <ErrorState error={logQ.error} onRetry={() => void logQ.refetch()} />
-        </Card>
-      ) : isEmpty ? (
-        <Card className={emptyFillClass}>
-          <EmptyState
-            icon={BookOpen}
-            title="No completed flights logged yet"
-            body="After you complete a flight and close out its Hobbs or tach times, it appears here with your rolling totals and one-click exports for ForeFlight and MyFlightbook."
-            action={
-              <Button asChild variant="outline">
-                <Link to="/me/book">Book a flight</Link>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setImportOpen(true)}
+              >
+                <Upload className="size-4" />
+                Import CSV
               </Button>
-            }
-          />
-        </Card>
-      ) : (
-        <ListTable
-          label="Flight log"
-          columns={COLUMNS}
-          groups={groups}
-          titleHeader="Date"
-          titleSortable
-          showHeader
-          sort={sort}
-          onSortChange={setSort}
-          narrowAt={680}
-          fill
-          className="min-h-0 flex-1"
-          toolbar={
-            <div className="flex w-full items-center justify-between gap-2">
-              <GroupByMenu
-                value={groupBy}
-                options={GROUP_BY_OPTIONS}
-                onChange={setGroupBy}
-              />
-              <span className="text-xs text-muted-foreground tabular-nums">
-                {filteredEntries.length} {filteredEntries.length === 1 ? "flight" : "flights"}
-              </span>
+
+              {!isEmpty && !logQ.isPending ? (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button type="button" variant="outline" size="sm" disabled={exporting !== null}>
+                      {exporting ? (
+                        <Loader2 className="size-4 animate-spin" />
+                      ) : (
+                        <Download className="size-4" />
+                      )}
+                      Export
+                      <ChevronDown className="size-3.5 opacity-70" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem onClick={() => void handleExport("foreflight")}>
+                      ForeFlight Logbook CSV (56 columns)
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => void handleExport("myflightbook")}>
+                      MyFlightbook CSV (21 columns)
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              ) : null}
+
+              <Button type="button" size="sm" onClick={openNewFlight}>
+                <Plus className="size-4" />
+                Log flight
+              </Button>
             </div>
           }
-          footer={
-            filteredEntries.length > 0
-              ? {
-                  label: hasActiveFilters
-                    ? `Filtered total (${filteredEntries.length} ${filteredEntries.length === 1 ? "flight" : "flights"})`
-                    : `Total (${filteredEntries.length} ${filteredEntries.length === 1 ? "flight" : "flights"})`,
-                  value: (
-                    <span className="tabular-nums font-medium">
-                      {formatTenthsHours(filteredTotalTenths)} hr
-                    </span>
-                  ),
-                }
-              : undefined
-          }
-          empty={
-            <EmptyState
-              icon={BookOpen}
-              title="No flights match these filters"
-              body="Try widening your search or clearing the active filters."
-              action={
-                <Button type="button" variant="outline" onClick={resetAllFilters}>
-                  Reset filters
-                </Button>
-              }
-            />
-          }
         />
-      )}
+      </TableView.Header>
+
+      <div className={`${RAIL_ROW} print:block print:h-auto`}>
+        <div className="print:hidden">
+          <SectionRail
+            label="Flight log"
+            sections={railSections}
+            value={activeTab}
+            onChange={pickTab}
+          />
+        </div>
+
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto print:block print:h-auto print:overflow-visible">
+          {activeTab === "currency" ? (
+            logQ.isPending ? (
+              <ListTableSkeleton columns={COLUMNS} />
+            ) : logQ.isError ? (
+              <Card className={emptyFillClass}>
+                <ErrorState error={logQ.error} onRetry={() => void logQ.refetch()} />
+              </Card>
+            ) : logQ.data?.currency ? (
+              <FaaCurrencyPanel currency={logQ.data.currency} />
+            ) : null
+          ) : activeTab === "8710" ? (
+            logQ.isPending ? (
+              <ListTableSkeleton columns={COLUMNS} />
+            ) : logQ.isError ? (
+              <Card className={emptyFillClass}>
+                <ErrorState error={logQ.error} onRetry={() => void logQ.refetch()} />
+              </Card>
+            ) : logQ.data ? (
+              <Iacra8710Panel
+                pilotName={user?.name ?? "Pilot"}
+                matrix={logQ.data.iacra8710}
+                entries={entries}
+                endorsements={logQ.data.endorsements}
+              />
+            ) : null
+          ) : activeTab === "signatures" ? (
+            pendingSigQ.isPending ? (
+              <ListTableSkeleton columns={COLUMNS} />
+            ) : pendingSigQ.isError ? (
+              <Card className={emptyFillClass}>
+                <ErrorState error={pendingSigQ.error} onRetry={() => void pendingSigQ.refetch()} />
+              </Card>
+            ) : (
+              <PendingSignaturesPanel items={pendingSignatures} />
+            )
+          ) : (
+            /* Default tab: Flights */
+            <>
+              {!logQ.isError && !isEmpty && (
+                <StatGrid>
+                  <StatCard
+                    label="Total flight hours"
+                    value={summary ? `${formatTenthsHours(summary.totalTenths)} hr` : "0.0 hr"}
+                    hint={
+                      summary
+                        ? `${summary.flightCount} ${summary.flightCount === 1 ? "flight" : "flights"}${
+                            summary.signedCount > 0 ? ` · ${summary.signedCount} CFI signed` : ""
+                          }`
+                        : undefined
+                    }
+                    icon={Clock}
+                    loading={logQ.isPending}
+                  />
+                  <StatCard
+                    label="PIC / Solo"
+                    value={
+                      summary
+                        ? `${formatTenthsHours(Math.max(summary.picTenths, summary.soloTenths))} hr`
+                        : "0.0 hr"
+                    }
+                    hint={
+                      summary && summary.crossCountryTenths > 0
+                        ? `${formatTenthsHours(summary.crossCountryTenths)} hr cross-country`
+                        : "PIC and solo hours"
+                    }
+                    icon={UserCheck}
+                    loading={logQ.isPending}
+                  />
+                  <StatCard
+                    label="Dual / Instrument"
+                    value={summary ? `${formatTenthsHours(summary.dualTenths)} hr` : "0.0 hr"}
+                    hint={
+                      summary
+                        ? [
+                            summary.nightTenths > 0
+                              ? `${formatTenthsHours(summary.nightTenths)} nt`
+                              : null,
+                            summary.instrumentTenths > 0
+                              ? `${formatTenthsHours(summary.instrumentTenths)} inst`
+                              : null,
+                            summary.simTenths > 0
+                              ? `${formatTenthsHours(summary.simTenths)} sim`
+                              : null,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ") || "Dual instruction"
+                        : undefined
+                    }
+                    icon={GraduationCap}
+                    loading={logQ.isPending}
+                  />
+                  <StatCard
+                    label="Last 30 days"
+                    value={summary ? `${formatTenthsHours(summary.last30DaysTenths)} hr` : "0.0 hr"}
+                    hint={
+                      summary
+                        ? `${formatTenthsHours(summary.last90DaysTenths)} hr in last 90 days`
+                        : undefined
+                    }
+                    icon={CalendarDays}
+                    accent="success"
+                    loading={logQ.isPending}
+                  />
+                </StatGrid>
+              )}
+
+              {!logQ.isPending && !logQ.isError && byAircraft.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                    <Plane className="size-3.5" aria-hidden /> Hours by aircraft:
+                  </span>
+                  {byAircraft.map((ac) => {
+                    const key = aircraftFilterKey(ac);
+                    const active = selectedResources.includes(key);
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => toggleAircraftPill(key)}
+                        className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                          active
+                            ? "border-primary bg-primary/10 text-primary"
+                            : "bg-card text-foreground hover:bg-muted/50"
+                        }`}
+                      >
+                        <span>{ac.tailNumber}</span>
+                        {ac.makeModel && (
+                          <span className="hidden text-muted-foreground sm:inline">
+                            {ac.makeModel}
+                          </span>
+                        )}
+                        <span className="tabular-nums font-semibold">
+                          {formatTenthsHours(ac.totalTenths)} hr
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {!logQ.isPending && !logQ.isError && !isEmpty && (
+                <ListSearchBar
+                  value={search}
+                  onChange={setSearch}
+                  placeholder="Search tail, route, airport, instructor, lesson, notes..."
+                  aria-label="Search flight log"
+                  facets={facetDefs}
+                  filterValues={facets}
+                  onFilterChange={setFacets}
+                />
+              )}
+
+              {logQ.isPending ? (
+                <ListTableSkeleton columns={COLUMNS} className="min-h-0 flex-1" />
+              ) : logQ.isError ? (
+                <Card className={emptyFillClass}>
+                  <ErrorState error={logQ.error} onRetry={() => void logQ.refetch()} />
+                </Card>
+              ) : isEmpty ? (
+                <Card className={emptyFillClass}>
+                  <EmptyState
+                    icon={BookOpen}
+                    title="Your digital flight log is ready"
+                    body="Log your first flight manually, import your existing history from ForeFlight or MyFlightbook, or complete a flight at any AerScheduler school and it syncs here automatically."
+                    action={
+                      <div className="flex flex-wrap items-center justify-center gap-2">
+                        <Button type="button" onClick={openNewFlight}>
+                          <Plus className="size-4" />
+                          Log first flight
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={() => setImportOpen(true)}
+                        >
+                          <Upload className="size-4" />
+                          Import ForeFlight / MyFlightbook CSV
+                        </Button>
+                      </div>
+                    }
+                  />
+                </Card>
+              ) : (
+                <ListTable
+                  label="Flight log"
+                  columns={COLUMNS}
+                  groups={groups}
+                  titleHeader="Date"
+                  titleSortable
+                  showHeader
+                  sort={sort}
+                  onSortChange={setSort}
+                  narrowAt={680}
+                  fill
+                  className="min-h-0 flex-1"
+                  toolbar={
+                    <div className="flex w-full items-center justify-between gap-2">
+                      <GroupByMenu
+                        value={groupBy}
+                        options={GROUP_BY_OPTIONS}
+                        onChange={setGroupBy}
+                      />
+                      <span className="text-xs text-muted-foreground tabular-nums">
+                        {filteredEntries.length}{" "}
+                        {filteredEntries.length === 1 ? "flight" : "flights"} · Click any flight to
+                        edit details
+                      </span>
+                    </div>
+                  }
+                  footer={
+                    filteredEntries.length > 0
+                      ? {
+                          label: hasActiveFilters
+                            ? `Filtered total (${filteredEntries.length} ${
+                                filteredEntries.length === 1 ? "flight" : "flights"
+                              })`
+                            : `Total (${filteredEntries.length} ${
+                                filteredEntries.length === 1 ? "flight" : "flights"
+                              })`,
+                          value: (
+                            <span className="tabular-nums font-medium">
+                              {formatTenthsHours(filteredTotalTenths)} hr
+                            </span>
+                          ),
+                        }
+                      : undefined
+                  }
+                  empty={
+                    <EmptyState
+                      icon={BookOpen}
+                      title="No flights match these filters"
+                      body="Try widening your search or clearing the active filters."
+                      action={
+                        <Button type="button" variant="outline" onClick={resetAllFilters}>
+                          Reset filters
+                        </Button>
+                      }
+                    />
+                  }
+                />
+              )}
+            </>
+          )}
+        </div>
+      </div>
+
+      <FlightLogEntryDialog
+        open={editorOpen}
+        onOpenChange={setEditorOpen}
+        entry={editingEntry}
+      />
+
+      <FlightLogImportDialog open={importOpen} onOpenChange={setImportOpen} />
     </TableView>
   );
 }

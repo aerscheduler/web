@@ -10,7 +10,7 @@ type ConnectedApp = {
   id: number;
   appName: string;
   appUrl: string | null;
-  organizationId: number;
+  organizationId: number | null;
   organizationName: string;
   connectedAt: string;
   lastUsedAt: string | null;
@@ -53,7 +53,7 @@ export function ConnectedAppsCard() {
           <CardTitle>Connected AI apps</CardTitle>
           <CardDescription className="mt-1">
             AI apps you connected to AerScheduler, such as ChatGPT or Claude. Each one can do what you can do in that
-            organization, and nothing more.{" "}
+            organization or personal logbook, and nothing more.{" "}
             <a href="https://www.aerscheduler.com/docs/api/mcp" target="_blank" rel="noreferrer" className="font-medium text-foreground hover:text-primary">
               How to connect one
             </a>

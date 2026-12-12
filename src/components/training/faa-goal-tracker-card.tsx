@@ -30,12 +30,14 @@ export function FaaGoalTrackerCard({
 }: {
   className?: string;
 }) {
-  const { orgUserId } = useAuth();
+  const { user, orgUserId } = useAuth();
+  const userId = user?.id ?? null;
+  const prefsKey = userId ?? orgUserId ?? null;
   const [certificate, setCertificate] = React.useState<FaaCertificateId>(() =>
-    loadFaaGoalPrefs(orgUserId).certificate
+    loadFaaGoalPrefs(prefsKey, undefined, { userId, legacyOrgUserId: orgUserId }).certificate
   );
   const [prior, setPrior] = React.useState<PriorHoursInput>(() =>
-    loadFaaGoalPrefs(orgUserId).prior
+    loadFaaGoalPrefs(prefsKey, undefined, { userId, legacyOrgUserId: orgUserId }).prior
   );
   const [priorOpen, setPriorOpen] = React.useState(false);
 
@@ -45,20 +47,20 @@ export function FaaGoalTrackerCard({
 
   // Reload saved preferences when switching accounts or schools.
   React.useEffect(() => {
-    const loaded = loadFaaGoalPrefs(orgUserId);
+    const loaded = loadFaaGoalPrefs(prefsKey, undefined, { userId, legacyOrgUserId: orgUserId });
     setCertificate(loaded.certificate);
     setPrior(loaded.prior);
-  }, [orgUserId]);
+  }, [prefsKey, userId, orgUserId]);
 
   const goalQuery = useMyFaaGoal({
     certificate,
     prior,
-    enabled: orgUserId != null,
+    enabled: prefsKey != null,
   });
 
   function selectCertificate(next: FaaCertificateId) {
     setCertificate(next);
-    saveFaaGoalPrefs(orgUserId, { certificate: next, prior });
+    saveFaaGoalPrefs(prefsKey, { certificate: next, prior }, undefined, { userId });
   }
 
   function openPriorEditor() {
@@ -78,7 +80,7 @@ export function FaaGoalTrackerCard({
       priorSoloTenths: hoursStringToTenths(soloDraft),
     };
     setPrior(nextPrior);
-    saveFaaGoalPrefs(orgUserId, { certificate, prior: nextPrior });
+    saveFaaGoalPrefs(prefsKey, { certificate, prior: nextPrior }, undefined, { userId });
     setPriorOpen(false);
   }
 
@@ -88,7 +90,7 @@ export function FaaGoalTrackerCard({
     setTotalDraft("");
     setDualDraft("");
     setSoloDraft("");
-    saveFaaGoalPrefs(orgUserId, { certificate, prior: nextPrior });
+    saveFaaGoalPrefs(prefsKey, { certificate, prior: nextPrior }, undefined, { userId });
     setPriorOpen(false);
   }
 
@@ -374,7 +376,7 @@ function RequirementRow({ req }: { req: FaaGoalRequirement }) {
 
       {req.priorTenths > 0 && (
         <p className="text-[11px] text-muted-foreground tabular-nums">
-          {formatTenths(req.schoolTenths)} hr at this school + {formatTenths(req.priorTenths)} hr prior
+          {formatTenths(req.schoolTenths)} hr logged + {formatTenths(req.priorTenths)} hr prior
         </p>
       )}
     </div>

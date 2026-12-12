@@ -313,18 +313,18 @@ export function CommandMenuSearch() {
   // "Show the schedule in my zone" is an explicit opt-out of airport time, and it
   // has to win over a reservation's own zone, otherwise the palette quietly
   // contradicts the board the member is looking at.
-  const prefersOwnZone = useTimeZonePreferences().data?.scheduleTimeZoneMode === "user";
+  const prefersOwnZone = useTimeZonePreferences({ enabled: organization != null }).data?.scheduleTimeZoneMode === "user";
   const inputRef = React.useRef<HTMLInputElement>(null);
 
   // Promote `people: jane` into a People chip + query "jane" so the syntax
-  // doesn't sit duplicated next to the chip.
+  // doesn't sit duplicated next to the chip (org members only).
   React.useEffect(() => {
-    if (typeFilter) return;
+    if (!organization || typeFilter) return;
     const { typeFilter: parsed, text } = parseTypedQuery(query);
     if (!parsed) return;
     setTypeFilter(parsed);
     setQuery(text);
-  }, [query, typeFilter]);
+  }, [organization, query, typeFilter]);
 
   // Closing should reset; opening should focus the field (⌘K from anywhere).
   React.useEffect(() => {
@@ -455,15 +455,16 @@ export function CommandMenuSearch() {
         slotOffersEnabled: organization?.slotOfferSettings?.enabled !== false,
         ledgerBilling,
         enterprise: orgCan(organization, "api"),
+        hasOrganization: organization != null,
       }),
-    [R, organization?.slotOfferSettings?.enabled, organization?.plan, ledgerBilling]
+    [R, organization, ledgerBilling]
   );
   const navItems = React.useMemo(() => rankPages(pages, highlightQuery), [pages, highlightQuery]);
 
   // Suggested filters: keyword prefix match (Stripe "da" → date:), limited to
   // types this caller may actually search. Hidden once a filter is already on.
   const suggestedFilters = React.useMemo(() => {
-    if (typeFilter || !typed) return [];
+    if (!organization || typeFilter || !typed) return [];
     const q = highlightQuery.toLowerCase();
     return TYPE_FILTERS.filter((f) => {
       if (!permittedTypes.includes(f.type)) return false;

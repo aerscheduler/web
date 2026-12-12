@@ -194,6 +194,31 @@ export function hasActiveOrg(): boolean {
   return loadSession().organization != null;
 }
 
+const PERSONAL_PILOT_PREFIX = "aer.personalPilot.";
+
+/** Persist that this org-less user chose the standalone Personal Pilot logbook flow. */
+export function setPersonalPilotMode(enabled: boolean): void {
+  try {
+    const uid = loadSession().user?.id;
+    if (!uid) return;
+    const key = `${PERSONAL_PILOT_PREFIX}${uid}`;
+    if (enabled) localStorage.setItem(key, "1");
+    else localStorage.removeItem(key);
+  } catch {
+    /* ignore storage errors */
+  }
+}
+
+export function isPersonalPilotMode(): boolean {
+  try {
+    const uid = loadSession().user?.id;
+    if (!uid) return false;
+    return localStorage.getItem(`${PERSONAL_PILOT_PREFIX}${uid}`) === "1";
+  } catch {
+    return false;
+  }
+}
+
 /** True if the signed-in user has verified their email. Read synchronously from
  *  the stored session for router guards, mirrors the Flutter app, which already
  *  blocks unverified users after signup. */
@@ -231,12 +256,18 @@ export function needsEmailVerification(): boolean {
 }
 
 /** Where to send a user right after authenticating, based on the fresh session. */
-export function postLoginPath(): "/verify-email" | "/onboarding" | "/dashboard" | "/me" | "/oauth/authorize" {
+export function postLoginPath():
+  | "/verify-email"
+  | "/onboarding"
+  | "/dashboard"
+  | "/me"
+  | "/me/logbook"
+  | "/oauth/authorize" {
   if (needsEmailVerification()) return "/verify-email";
-  if (!hasActiveOrg()) return "/onboarding";
   // An AI app was waiting for this person to finish signing in or signing up
-  // (lib/oauth-pending.ts): take them back to approve it.
+  // (lib/oauth-pending.ts): take them back to approve it (works for org-less personal pilots too).
   if (pendingOAuthRequest()) return "/oauth/authorize";
+  if (!hasActiveOrg()) return isPersonalPilotMode() ? "/me/logbook" : "/onboarding";
   return isStaffSync() ? "/dashboard" : "/me";
 }
 

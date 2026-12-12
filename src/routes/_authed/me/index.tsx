@@ -1,5 +1,5 @@
 import * as React from "react";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, redirect } from "@tanstack/react-router";
 import { addDays, endOfDay, format, parseISO, startOfDay } from "date-fns";
 import {
   BadgeCheck,
@@ -17,7 +17,7 @@ import {
   Wallet,
   Wrench,
 } from "lucide-react";
-import { useAuth } from "@/lib/auth";
+import { hasActiveOrg, useAuth } from "@/lib/auth";
 import { useRealtime } from "@/lib/realtime";
 import { bookActionLabel, bookingNouns } from "@/lib/permissions";
 import {
@@ -54,6 +54,11 @@ import { LogSquawkModal } from "@/components/maintenance/log-squawk-modal";
 import { WorkOrderFormModal } from "@/components/maintenance/work-order-form-modal";
 
 export const Route = createFileRoute("/_authed/me/")({
+  beforeLoad: () => {
+    if (!hasActiveOrg()) {
+      throw redirect({ to: "/me/logbook" });
+    }
+  },
   component: HomePage,
 });
 

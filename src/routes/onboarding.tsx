@@ -4,7 +4,7 @@ import { pendingOAuthRequest } from "@/lib/oauth-pending";
 import { createFileRoute, redirect, useNavigate, Link } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight, CheckCircle2, Loader2 } from "lucide-react";
-import { isAuthenticated, needsEmailVerification, useAuth, isStaffSync, isAdminSync, isDemoSync } from "@/lib/auth";
+import { isAuthenticated, needsEmailVerification, useAuth, isStaffSync, isAdminSync, isDemoSync, setPersonalPilotMode } from "@/lib/auth";
 import {
   clearOnboardingSticky,
   readStickyStep,
@@ -115,7 +115,7 @@ function useWizardRestart() {
 
 // ---------------------------------------------------------------- shared
 
-type Persona = "student" | "instructor" | "school" | "owner" | "shop";
+type Persona = "student" | "instructor" | "school" | "owner" | "shop" | "pilot";
 type OrgType =
   | "flight_school"
   | "flying_club"
@@ -153,6 +153,7 @@ async function firstLocationId(): Promise<number | null> {
 
 function Onboarding() {
   const { organization } = useAuth();
+  const navigate = useNavigate();
   const restart = useWizardRestart();
   const [persona, setPersona] = React.useState<Persona | null>(null);
   const sticky = readStickyStep(organization?.id);
@@ -187,7 +188,7 @@ function Onboarding() {
   // Org already exists (refresh after Create operation). Skip the persona picker
   // so they cannot mint a second school; resume aircraft or billing from sticky.
   if (!restart && organization && !persona) {
-    const resume: Exclude<Persona, "student"> =
+    const resume: Exclude<Persona, "student" | "pilot"> =
       organization.organizationType === "solo_instructor"
         ? "instructor"
         : organization.organizationType === "aircraft_owner"
@@ -205,11 +206,16 @@ function Onboarding() {
           // you are trying to sell to schools is a targeting problem, not a copy problem,
           // and this is the only event that shows it.
           track("onboarding_persona_selected", { persona: p, channel: attributionChannel() });
+          if (p === "pilot") {
+            setPersonalPilotMode(true);
+            void navigate({ to: pendingOAuthRequest() ? "/oauth/authorize" : "/me/logbook" });
+            return;
+          }
           setPersona(p);
         }}
       />
     );
-  return <OperationFlow persona={persona} replay={restart} onBack={() => setPersona(null)} />;
+  return <OperationFlow persona={persona as Exclude<Persona, "student" | "pilot">} replay={restart} onBack={() => setPersona(null)} />;
 }
 
 function AllSet({ name }: { name: string }) {
@@ -252,13 +258,19 @@ function PersonaRouter({ onPick }: { onPick: (p: Persona) => void }) {
         title="What brings you to AerScheduler?"
         sub="Join an organization with a code, or start your own operation. This picks the path, not a preference you can flip later."
       >
-        <div className="grid gap-3 sm:grid-cols-2">
-          {shopFirst ? <div className="sm:col-span-2 [&>button]:w-full">{shopCard}</div> : null}
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {shopFirst ? <div className="sm:col-span-2 lg:col-span-3 [&>button]:w-full">{shopCard}</div> : null}
           <PersonaCard
             graphic={PeopleGroupsEmptyGraphic}
             title="I'm joining an organization"
             blurb="A student or renter with a code from your organization or club."
             onClick={() => onPick("student")}
+          />
+          <PersonaCard
+            graphic={AircraftEmptyGraphic}
+            title="I'm tracking my personal flight log"
+            blurb="Log personal flights, import ForeFlight or MyFlightbook CSVs, and track FAA currency and IACRA 8710 totals. No school required."
+            onClick={() => onPick("pilot")}
           />
           <PersonaCard
             graphic={AircraftEmptyGraphic}
@@ -278,8 +290,7 @@ function PersonaRouter({ onPick }: { onPick: (p: Persona) => void }) {
             blurb="Set up your fleet, team, and schedule."
             onClick={() => onPick("school")}
           />
-          {/* Fifth on the grid, so it spans the row rather than sitting alone in half of it. */}
-          {shopFirst ? null : <div className="sm:col-span-2 [&>button]:w-full">{shopCard}</div>}
+          {shopFirst ? null : shopCard}
         </div>
       </Step>
     </Shell>

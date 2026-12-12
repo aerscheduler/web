@@ -53,7 +53,7 @@ function LoginPage() {
       // Send them back where they were bounced from, but only once the account
       // is actually usable. A user who still has to verify or onboard has to go
       // through that first, so the gate wins over the remembered page.
-      if (redirect && (next === "/dashboard" || next === "/me")) {
+      if (redirect && (next === "/dashboard" || next === "/me" || next === "/me/logbook")) {
         await navigate({ href: redirect });
       } else {
         await navigate({ to: next });
@@ -86,7 +86,7 @@ function LoginPage() {
     >
       <h1 className="text-[28px] font-semibold tracking-tight sm:text-[32px]">Sign in</h1>
       <p className="mt-2 text-[15px] leading-relaxed text-muted-foreground">
-        Welcome back. Sign in to reach your organization.
+        Welcome back. Sign in to AerScheduler.
       </p>
 
       <div className="mt-8">

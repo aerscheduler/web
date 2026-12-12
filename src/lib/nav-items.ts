@@ -1,6 +1,7 @@
 import {
   Bell,
   BookOpen,
+  Building2,
   CalendarDays,
   CalendarPlus,
   CalendarRange,
@@ -135,12 +136,44 @@ export function youNav(
   opts?: {
     ledgerBilling?: boolean;
     outsideOwner?: boolean;
+    /** False for standalone personal-pilot accounts with no active organization yet. */
+    hasOrganization?: boolean;
     /** Somebody who only fixes aircraft keeps Invoices when they have been billed (an aircraft they own here). */
     hasBills?: boolean;
     /** And Currencies when the organization has put them on one. */
     hasCurrencies?: boolean;
   }
 ): NavItem[] {
+  // Standalone personal pilot (no active school/club): show personal logbook, Part 61 goals,
+  // and a clear link to join or create an organization later.
+  if (opts?.hasOrganization === false) {
+    return [
+      {
+        to: "/me/logbook",
+        label: "Flight log",
+        icon: BookOpen,
+        keywords: ["my hours", "logbook", "foreflight", "myflightbook", "currency", "8710", "import", "export"],
+      },
+      {
+        to: "/me/training",
+        label: "Part 61 goals",
+        icon: GraduationCap,
+        keywords: ["private pilot", "instrument", "commercial", "faa goal", "hours"],
+      },
+      {
+        to: "/me/profile",
+        label: "Profile",
+        icon: UserIcon,
+        keywords: ["account", "pin", "settings"],
+      },
+      {
+        to: "/onboarding",
+        label: "Join or start a school",
+        icon: PlaneTakeoff,
+        keywords: ["join", "organization", "school", "club", "setup"],
+      },
+    ];
+  }
   const R = roles as Role[];
   // A technician who never flies here has no flight bills and no medical or flight review: the
   // two pages were always empty for them (none of the 9 in production had either, 2026-10-05).
@@ -294,8 +327,56 @@ function pageKey(page: CommandPage): string {
 
 export function commandPages(
   roles: string[],
-  opts: { isDeveloper: boolean; slotOffersEnabled?: boolean; ledgerBilling?: boolean; enterprise?: boolean }
+  opts: {
+    isDeveloper: boolean;
+    slotOffersEnabled?: boolean;
+    ledgerBilling?: boolean;
+    enterprise?: boolean;
+    hasOrganization?: boolean;
+  }
 ): CommandPage[] {
+  if (opts.hasOrganization === false) {
+    const personal: CommandPage[] = [
+      {
+        to: "/me/logbook",
+        label: "Flight log",
+        icon: BookOpen,
+        path: ["You", "Flight log"],
+        keywords: ["logbook", "hours", "currency", "8710", "foreflight", "myflightbook"],
+      },
+      {
+        to: "/me/training",
+        label: "Part 61 goals",
+        icon: GraduationCap,
+        path: ["You", "Part 61 goals"],
+        keywords: ["faa", "goal", "private pilot", "instrument", "commercial", "hours"],
+      },
+      {
+        to: "/me/profile",
+        label: "Profile & account",
+        icon: UserIcon,
+        path: ["You", "Profile"],
+        keywords: ["account", "security", "connected apps", "mcp", "password"],
+      },
+      {
+        to: "/onboarding",
+        label: "Join or create a school",
+        icon: Building2,
+        path: ["Organization", "Join or create a school"],
+        keywords: ["school", "club", "organization", "join", "code"],
+      },
+    ];
+    if (opts.isDeveloper) {
+      personal.push({
+        to: "/developer",
+        label: "Developer",
+        icon: TerminalSquare,
+        path: ["Developer"],
+        keywords: ["internal", "support tools"],
+      });
+    }
+    return personal;
+  }
   const R = roles as Role[];
   const pages = [
     ...asCommandPages(operationsNav(roles), "Operations"),

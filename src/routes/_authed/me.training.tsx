@@ -100,8 +100,12 @@ function MyTrainingPage() {
     <TableView className="gap-5">
       <TableView.Header>
         <PageHeader
-          title="My training"
-          subtitle="Where you are on each course, and what you still need."
+          title={organization ? "My training" : "Part 61 goals"}
+          subtitle={
+            organization
+              ? "Where you are on each course, and what you still need."
+              : "Track your FAA Part 61 hour minimums from your personal flight log."
+          }
         />
       </TableView.Header>
 
@@ -132,7 +136,21 @@ function MyTrainingPage() {
               <div className="space-y-4">
                 <FaaGoalTrackerCard />
                 <Card className="p-4 text-sm text-muted-foreground">
-                  Not enrolled in a school syllabus yet. When your organization enrolls you in a course, your structured lessons and instructor sign-offs will appear here alongside your Part 61 tracker.
+                  {organization ? (
+                    "Not enrolled in a school syllabus yet. When your organization enrolls you in a course, your structured lessons and instructor sign-offs will appear here alongside your Part 61 tracker."
+                  ) : (
+                    <span>
+                      Your Part 61 goal tracker pulls automatically from your{" "}
+                      <Link to="/me/logbook" className="font-medium text-primary hover:underline">
+                        personal flight log
+                      </Link>
+                      . If you fly with a flight school on AerScheduler later,{" "}
+                      <Link to="/onboarding" className="font-medium text-primary hover:underline">
+                        join with their school code
+                      </Link>{" "}
+                      to sync syllabus lessons and endorsements too.
+                    </span>
+                  )}
                 </Card>
               </div>
             ) : (
@@ -164,9 +182,20 @@ function MyEndorsements({ orgUserId }: { orgUserId: number | null }) {
     { enabled: orgUserId != null },
   );
 
+  // Check orgUserId BEFORE q.isPending: in TanStack Query v5 a disabled query stays isPending=true forever.
+  if (orgUserId == null) {
+    return (
+      <EmptyState
+        graphic="endorsements"
+        title="No school endorsements yet"
+        body="When you train with an AerScheduler flight school, signed AC 61-65K instructor endorsements appear here with their expiry dates."
+        docs="endorsement-blanks"
+      />
+    );
+  }
   if (q.isPending) return <Skeleton className="h-40 w-full" />;
   if (q.isError) return <ErrorState error={q.error} />;
-  if (orgUserId == null || ((q.data ?? []).length === 0 && !canSign)) {
+  if ((q.data ?? []).length === 0 && !canSign) {
     return (
       <EmptyState
         graphic="endorsements"

@@ -3,7 +3,15 @@ import { api } from "@/lib/api";
 
 export type FaaCertificateId = "private_pilot" | "instrument_rating" | "commercial_pilot";
 
-export type FaaRequirementKey = "total" | "dual" | "solo" | "sim" | "ground";
+export type FaaRequirementKey =
+  | "total"
+  | "dual"
+  | "solo"
+  | "sim"
+  | "ground"
+  | "night"
+  | "cross_country"
+  | "instrument";
 
 export interface FaaGoalRequirement {
   key: FaaRequirementKey;
@@ -32,6 +40,9 @@ export interface FaaGoalResponse {
     soloTenths: number;
     simTenths: number;
     groundTenths: number;
+    nightTenths?: number;
+    crossCountryTenths?: number;
+    instrumentTenths?: number;
   };
   prior: {
     totalTenths: number;
@@ -151,6 +162,10 @@ export function faaGoalStorageKey(orgUserId: number): string {
   return `aer.faaGoal.v1.${orgUserId}`;
 }
 
+export function faaGoalUserStorageKey(userId: number): string {
+  return `aer.faaGoal.v2.user.${userId}`;
+}
+
 function defaultStorage(): StorageLike | null {
   if (typeof window === "undefined") return null;
   try {
@@ -161,14 +176,26 @@ function defaultStorage(): StorageLike | null {
 }
 
 export function loadFaaGoalPrefs(
-  orgUserId: number | null | undefined,
-  storage: StorageLike | null = defaultStorage()
+  id: number | null | undefined,
+  storage: StorageLike | null = defaultStorage(),
+  opts?: { userId?: number | null; legacyOrgUserId?: number | null }
 ): StoredFaaGoalPrefs {
-  if (orgUserId == null || !storage) {
+  if (!storage) {
+    return { certificate: "private_pilot", prior: { ...EMPTY_PRIOR_HOURS } };
+  }
+  const keys: string[] = [];
+  if (opts?.userId != null) keys.push(faaGoalUserStorageKey(opts.userId));
+  if (opts?.legacyOrgUserId != null) keys.push(faaGoalStorageKey(opts.legacyOrgUserId));
+  if (id != null && keys.length === 0) keys.push(faaGoalStorageKey(id));
+  if (keys.length === 0) {
     return { certificate: "private_pilot", prior: { ...EMPTY_PRIOR_HOURS } };
   }
   try {
-    const raw = storage.getItem(faaGoalStorageKey(orgUserId));
+    let raw: string | null = null;
+    for (const k of keys) {
+      raw = storage.getItem(k);
+      if (raw) break;
+    }
     if (!raw) return { certificate: "private_pilot", prior: { ...EMPTY_PRIOR_HOURS } };
     const parsed = JSON.parse(raw) as Partial<StoredFaaGoalPrefs> | null;
     if (!parsed || typeof parsed !== "object") {
@@ -192,11 +219,13 @@ export function loadFaaGoalPrefs(
 }
 
 export function saveFaaGoalPrefs(
-  orgUserId: number | null | undefined,
+  id: number | null | undefined,
   prefs: StoredFaaGoalPrefs,
-  storage: StorageLike | null = defaultStorage()
+  storage: StorageLike | null = defaultStorage(),
+  opts?: { userId?: number | null }
 ): void {
-  if (orgUserId == null || !storage) return;
+  const key = opts?.userId != null ? faaGoalUserStorageKey(opts.userId) : id != null ? faaGoalStorageKey(id) : null;
+  if (!key || !storage) return;
   const sanitized: StoredFaaGoalPrefs = {
     certificate: isFaaCertificateId(prefs.certificate) ? prefs.certificate : "private_pilot",
     prior: {
@@ -206,7 +235,7 @@ export function saveFaaGoalPrefs(
     },
   };
   try {
-    storage.setItem(faaGoalStorageKey(orgUserId), JSON.stringify(sanitized));
+    storage.setItem(key, JSON.stringify(sanitized));
   } catch {
     // Ignore storage quota or private-browsing errors.
   }

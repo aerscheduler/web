@@ -5,6 +5,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   Bell,
+  BookOpen,
   CircleHelp,
   CalendarPlus,
   Check,
@@ -120,26 +121,26 @@ export function AppShell({ children }: { children: ReactNode }) {
          <DetailPanelProvider>
           {/* Messages: the launcher and floating panel in the bottom-right of every page. */}
           <MessagesDockProvider>
-          <SidebarProvider className="h-svh overflow-hidden">
+          <SidebarProvider className="h-svh overflow-hidden print:h-auto print:overflow-visible">
             <AppSidebar />
             <SidebarEdgeToggle />
             <WhatsNewWindowHost />
             {/* Floats over the bottom-left corner on a desktop; inside the drawer on a phone. */}
-            <WhatsNewCard placement="floating" />
+            {organization && <WhatsNewCard placement="floating" />}
             {/* `min-w-0` as much as `min-h-0`: the inset is a flex item beside the
                 rail and defaults to `min-width:auto`, so it will not shrink below its
                 content's min-content width. The detail panel is a fixed 384px that
                 cannot shrink, so without this the inset grows to rail + content +
                 panel and the panel is silently clipped off the right of the window. */}
-            <SidebarInset className="min-h-0 min-w-0">
+            <SidebarInset className="min-h-0 min-w-0 print:min-h-0 print:overflow-visible">
               {/* The detail panel is a sibling of the WHOLE content column, banners
                   and topbar included, so opening a record pushes the nav in beside
                   it rather than sliding under it. The panel then runs the full height
                   of the window and the topbar's right-hand icons stop sitting on top
                   of it. `min-h-0` here is what keeps `main` a bounded scroll container
                   once the panel is beside it. */}
-              <div className="flex min-h-0 min-w-0 flex-1">
-              <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+              <div className="flex min-h-0 min-w-0 flex-1 print:block">
+              <div className="flex min-h-0 min-w-0 flex-1 flex-col print:block">
               {/* Above the topbar and inside the content column, the desktop rail
                   is `fixed`, so a banner spanning the full window would sit under
                   it and lose its first words. */}
@@ -180,13 +181,13 @@ export function AppShell({ children }: { children: ReactNode }) {
                   overflowing element travels with it. Note this can't be solved by
                   moving the padding out to `main` either: a scroll container's end
                   padding is not re-applied after descendant overflow. */}
-              <main className="min-h-0 min-w-0 flex-1 overflow-x-clip overflow-y-auto">
+              <main className="min-h-0 min-w-0 flex-1 overflow-x-clip overflow-y-auto print:overflow-visible">
                 {/* 1280px. This was briefly 1680, filling a 1920 monitor edge to edge,
                     and edge to edge turned out to be the problem: a header's title and
                     its buttons ended up a desk apart, and a table spread its columns
                     rather than showing more of them. The gutter is not wasted, the docked
                     record panel spends it. Keep in step with `PAGE_MAX_PX`. */}
-                <div className="mx-auto flex min-h-full w-full min-w-0 max-w-[1280px] flex-col px-4 py-5 md:px-10 md:py-8 md:[&:has([data-fill-page])]:h-full md:[&:has([data-fill-page])]:pb-0">
+                <div className="mx-auto flex min-h-full w-full min-w-0 max-w-[1280px] flex-col px-4 py-5 md:px-10 md:py-8 md:[&:has([data-fill-page])]:h-full md:[&:has([data-fill-page])]:pb-0 print:block print:h-auto print:max-w-none print:p-0">
                   {children}
                 </div>
               </main>
@@ -208,8 +209,9 @@ export function AppShell({ children }: { children: ReactNode }) {
 
 
 function AppSidebar() {
+  const { organization } = useAuth();
   return (
-    <Sidebar collapsible="offcanvas">
+    <Sidebar collapsible="offcanvas" className="print:hidden">
       <SidebarHeader className="px-2 py-2">
         <OrgSwitcher />
       </SidebarHeader>
@@ -220,7 +222,7 @@ function AppSidebar() {
       {/* What's new on a phone, at the foot of the drawer. On a desktop the card floats instead
           (rendered in AppShell). Renders nothing unless the server picks an update. */}
       <SidebarFooter className="empty:hidden">
-        <WhatsNewCard placement="drawer" />
+        {organization && <WhatsNewCard placement="drawer" />}
       </SidebarFooter>
     </Sidebar>
   );
@@ -248,7 +250,7 @@ function SidebarEdgeToggle() {
           // Left edge of the (invisible, wider) hit area sits on the rail border;
           // pl-[3px] floats the visible line a few px into the content area.
           style={{ left: collapsed ? 0 : "var(--sidebar-width)" }}
-          className="group/edge fixed top-1/2 z-30 hidden h-16 w-4 -translate-y-1/2 items-center justify-start pl-[3px] transition-[left] duration-200 ease-linear md:flex"
+          className="group/edge fixed top-1/2 z-30 hidden h-16 w-4 -translate-y-1/2 items-center justify-start pl-[3px] transition-[left] duration-200 ease-linear md:flex print:hidden"
         >
           <span className="h-7 w-[3px] rounded-full bg-border transition-all duration-150 group-hover/edge:h-9 group-hover/edge:bg-muted-foreground/70" />
         </button>
@@ -272,7 +274,7 @@ function OrgSwitcher() {
   // so following one of these would leave the drawer over the page it opened.
   const { isMobile, setOpenMobile } = useSidebar();
   const dismiss = () => isMobile && setOpenMobile(false);
-  const whatsNew = useWhatsNew();
+  const whatsNew = useWhatsNew({ enabled: organization != null });
 
   async function onSwitch(id: number) {
     if (id === organization?.id) return;
@@ -307,7 +309,7 @@ function OrgSwitcher() {
                   )}
                 </div>
                 <span className="truncate text-[13px] font-medium">
-                  {organization?.name ?? "AerScheduler"}
+                  {organization?.name ?? "Personal logbook"}
                 </span>
                 <ChevronsUpDown className="ml-auto size-3.5 opacity-50" />
               </SidebarMenuButton>
@@ -394,18 +396,20 @@ function OrgSwitcher() {
                   ))}
                   <DropdownMenuSeparator />
                   <DropdownMenuItem asChild>
-                    <Link to="/join" onClick={dismiss}>
-                      Join another organization
+                    <Link to={organization ? "/join" : "/onboarding"} onClick={dismiss}>
+                      {organization ? "Join another organization" : "Join or create a school"}
                     </Link>
                   </DropdownMenuItem>
                 </DropdownMenuSubContent>
               </DropdownMenuSub>
-              <DropdownMenuItem asChild>
-                <Link to="/me/notifications" onClick={dismiss}>
-                  <Bell />
-                  Notification settings
-                </Link>
-              </DropdownMenuItem>
+              {organization && (
+                <DropdownMenuItem asChild>
+                  <Link to="/me/notifications" onClick={dismiss}>
+                    <Bell />
+                    Notification settings
+                  </Link>
+                </DropdownMenuItem>
+              )}
               {whatsNew.data && whatsNew.data.entries.length > 0 && (
                 <DropdownMenuItem
                   onClick={() => {
@@ -449,7 +453,7 @@ function OrgSwitcher() {
 }
 
 function Topbar() {
-  const { roles, outsideOwner } = useAuth();
+  const { organization, roles, outsideOwner } = useAuth();
   const { openMessages } = useMessagesDock();
   const { toggleSidebar } = useSidebar();
   const { openNewReservation } = useQuickCreate();
@@ -458,24 +462,24 @@ function Topbar() {
   // opens here over whatever page they are on, and mounts only while it is open.
   const [creating, setCreating] = useState<"workOrder" | "squawk" | "aircraft" | "invite" | "invoice" | null>(null);
   // Anybody who owns an aircraft here can ask the shop for work on it, from wherever they are.
-  const ownedQ = useOwnerAircraft();
+  const ownedQ = useOwnerAircraft({ enabled: organization != null });
   const askable = (ownedQ.data ?? []).filter((a) => a.owns);
   const [asking, setAsking] = useState<OwnerAircraft | null>(null);
-  const locationsQ = useLocations({ enabled: creating === "aircraft" });
+  const locationsQ = useLocations({ enabled: organization != null && creating === "aircraft" });
   const close = (o: boolean) => !o && setCreating(null);
   const make = {
-    reservation: isStaff(roles),
-    book: canSelfBook(roles),
-    workOrder: canOpenWorkOrders(roles),
-    // Anybody who flies can write up a squawk.
-    squawk: true,
-    aircraft: canManageResources(roles),
-    invite: canManageMembers(roles),
-    invoice: canManageBilling(roles),
+    reservation: organization != null && isStaff(roles),
+    book: organization != null && canSelfBook(roles),
+    workOrder: organization != null && canOpenWorkOrders(roles),
+    // Anybody who flies in an org can write up a squawk.
+    squawk: organization != null,
+    aircraft: organization != null && canManageResources(roles),
+    invite: organization != null && canManageMembers(roles),
+    invoice: organization != null && canManageBilling(roles),
   };
 
   return (
-    <header className="sticky top-0 z-50 shrink-0 bg-background">
+    <header className="sticky top-0 z-50 shrink-0 bg-background print:hidden">
       {/* Inner row shares the content's max-width + gutters so the search aligns
           with the page's left edge and the icons with its right edge. */}
       <div className="mx-auto flex h-12 w-full max-w-[1280px] items-center gap-2 px-4 md:px-10">
@@ -504,8 +508,8 @@ function Topbar() {
         >
           <CircleHelp className="size-4" />
         </Button>
-        <InboxMenu />
-        {isAdmin(roles) && (
+        {organization && <InboxMenu />}
+        {organization && isAdmin(roles) && (
           <Button asChild variant="ghost" size="icon" aria-label="Settings">
             <Link to="/settings">
               <Settings className="size-4" />
@@ -523,7 +527,14 @@ function Topbar() {
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="min-w-56">
-            {outsideOwner ? (
+            {!organization ? (
+              <DropdownMenuItem asChild>
+                <Link to="/me/logbook">
+                  <BookOpen />
+                  Open flight log
+                </Link>
+              </DropdownMenuItem>
+            ) : outsideOwner ? (
               <RequestWorkItems aircraft={askable} onPick={setAsking} />
             ) : (
             <>

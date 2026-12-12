@@ -1,5 +1,6 @@
 import * as React from "react";
 import { useNavigate } from "@tanstack/react-router";
+import { useAuth } from "@/lib/auth";
 import {
   ReservationForm,
   type ReservationDraft,
@@ -30,6 +31,7 @@ export function useQuickCreate(): QuickCreateContextValue {
 }
 
 export function QuickCreateProvider({ children }: { children: React.ReactNode }) {
+  const { organization } = useAuth();
   const navigate = useNavigate();
   const [open, setOpen] = React.useState(false);
   const [draft, setDraft] = React.useState<ReservationDraft>(() => ({
@@ -37,23 +39,26 @@ export function QuickCreateProvider({ children }: { children: React.ReactNode })
   }));
 
   const openNewReservation = React.useCallback(() => {
+    if (!organization) return;
     // Re-seed to "now" each open so a stale date isn't carried between sessions.
     setDraft({ date: new Date() });
     setOpen(true);
-  }, []);
+  }, [organization]);
 
   const value = React.useMemo(() => ({ openNewReservation }), [openNewReservation]);
 
   return (
     <QuickCreateContext.Provider value={value}>
       {children}
-      <ReservationForm
-        open={open}
-        onOpenChange={setOpen}
-        draft={draft}
-        // After booking, drop them on the dispatch board where it now appears.
-        onCreated={() => void navigate({ to: "/schedule" })}
-      />
+      {organization ? (
+        <ReservationForm
+          open={open}
+          onOpenChange={setOpen}
+          draft={draft}
+          // After booking, drop them on the dispatch board where it now appears.
+          onCreated={() => void navigate({ to: "/schedule" })}
+        />
+      ) : null}
     </QuickCreateContext.Provider>
   );
 }

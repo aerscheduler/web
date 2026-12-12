@@ -40,6 +40,8 @@ type Details = {
   scope: string;
 };
 
+const PERSONAL_SCOPE = "__personal__";
+
 function OAuthAuthorizePage() {
   const { request: fromUrl } = Route.useSearch();
   const navigate = useNavigate();
@@ -68,15 +70,24 @@ function OAuthAuthorizePage() {
     queryFn: () => api<Details>("/oauth/authorize/details", { query: { request: request! }, anonymous: !signedIn }),
   });
 
-  const [orgId, setOrgId] = useState<string>(() => (organization?.id ? String(organization.id) : ""));
+  const [userPickedScope, setUserPickedScope] = useState(false);
+  const [orgId, setOrgId] = useState<string>(() =>
+    organization?.id ? String(organization.id) : organizations.length === 0 ? PERSONAL_SCOPE : ""
+  );
   useEffect(() => {
-    if (!orgId && organizations.length > 0) setOrgId(String(organizations[0].id));
-  }, [orgId, organizations]);
+    if (userPickedScope) return;
+    if (organizations.length > 0 && (!orgId || orgId === PERSONAL_SCOPE)) {
+      setOrgId(String(organization?.id ?? organizations[0].id));
+    } else if (organizations.length === 0 && !orgId) {
+      setOrgId(PERSONAL_SCOPE);
+    }
+  }, [orgId, organization?.id, organizations, userPickedScope]);
 
   const [busy, setBusy] = useState<"allow" | "deny" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sentBack, setSentBack] = useState(false);
 
+  const isPersonal = orgId === PERSONAL_SCOPE || organizations.length === 0;
   const appName = details.data?.client.name ?? "An AI app";
   const orgName = organizations.find((o) => String(o.id) === orgId)?.name ?? "your organization";
 
@@ -86,7 +97,11 @@ function OAuthAuthorizePage() {
     try {
       const { redirectTo } = await api<{ redirectTo: string }>("/oauth/authorize/decision", {
         method: "POST",
-        body: { request, organizationId: Number(orgId), approve },
+        body: {
+          request,
+          organizationId: isPersonal ? null : Number(orgId),
+          approve,
+        },
       });
       clearPendingOAuth();
       setSentBack(true);
@@ -110,7 +125,9 @@ function OAuthAuthorizePage() {
         <h1 className="text-[28px] font-semibold tracking-tight sm:text-[32px]">Connect an AI app</h1>
         <p className="mt-2 text-[15px] leading-relaxed text-muted-foreground">{message}</p>
         <Button asChild variant="outline" size="lg" className={`mt-8 w-full ${AUTH_CONTROL}`}>
-          <Link to={signedIn ? "/dashboard" : "/login"}>{signedIn ? "Go to AerScheduler" : "Sign in"}</Link>
+          <Link to={signedIn ? (organizations.length > 0 ? "/dashboard" : "/me/logbook") : "/login"}>
+            {signedIn ? "Go to AerScheduler" : "Sign in"}
+          </Link>
         </Button>
       </AuthShell>
     );
@@ -142,8 +159,9 @@ function OAuthAuthorizePage() {
       >
         <h1 className="text-[28px] font-semibold tracking-tight sm:text-[32px]">Connect {appName} to AerScheduler</h1>
         <p className="mt-2 text-[15px] leading-relaxed text-muted-foreground">
-          {appName} wants to work in AerScheduler for you: your schedule, aircraft, maintenance and billing. Create an
-          account, or sign in, and you will come straight back here to approve it.
+          {appName} wants to work in AerScheduler for you: your personal flight log, FAA currency, or your flight
+          school's schedule, aircraft, maintenance and billing. Create an account, or sign in, and you will come
+          straight back here to approve it.
         </p>
         <div className="mt-8 space-y-3">
           <Button asChild size="lg" className={`w-full ${AUTH_CONTROL}`}>
@@ -175,22 +193,6 @@ function OAuthAuthorizePage() {
     );
   }
 
-  // Signed in with no organization yet: set one up first, then come back.
-  if (organizations.length === 0) {
-    return (
-      <AuthShell>
-        <h1 className="text-[28px] font-semibold tracking-tight sm:text-[32px]">Set up your organization first</h1>
-        <p className="mt-2 text-[15px] leading-relaxed text-muted-foreground">
-          {appName} works inside an organization: your school, club, shop or your own aircraft. Create one, or join one
-          with its code, and you will come back here to finish connecting.
-        </p>
-        <Button asChild size="lg" className={`mt-8 w-full ${AUTH_CONTROL}`}>
-          <Link to="/onboarding">Set up my organization</Link>
-        </Button>
-      </AuthShell>
-    );
-  }
-
   if (sentBack) {
     return (
       <AuthShell>
@@ -210,15 +212,31 @@ function OAuthAuthorizePage() {
       <h1 className="text-[28px] font-semibold tracking-tight sm:text-[32px]">Connect {appName} to AerScheduler</h1>
       <Destination details={details.data} />
       <p className="mt-4 text-[15px] leading-relaxed text-muted-foreground">
-        {appName} will be able to do what you can do in {orgName}, with your roles: read and change the schedule, aircraft,
-        maintenance, people and billing as far as your roles allow. It can't change your password, create API keys or delete
-        your account.
+        {isPersonal ? (
+          <>
+            {appName} will be able to read and log flights in your <strong>personal flight log</strong>, check your FAA
+            14 CFR §61.57 currency and IACRA 8710-1 totals, and view your Part 61 progress. It can't change your
+            password or delete your account.
+          </>
+        ) : (
+          <>
+            {appName} will be able to do what you can do in {orgName}, with your roles: read and change the schedule,
+            aircraft, maintenance, people, billing, and your flight log as far as your roles allow. It can't change
+            your password, create API keys or delete your account.
+          </>
+        )}
       </p>
 
-      {organizations.length > 1 && (
+      {organizations.length >= 1 && (
         <div className="mt-8 space-y-1.5">
-          <Label htmlFor="oauth-org">Organization</Label>
-          <Select value={orgId} onValueChange={setOrgId}>
+          <Label htmlFor="oauth-org">Access scope</Label>
+          <Select
+            value={orgId}
+            onValueChange={(v) => {
+              setUserPickedScope(true);
+              setOrgId(v);
+            }}
+          >
             <SelectTrigger id="oauth-org" className={`w-full ${AUTH_CONTROL}`}>
               <SelectValue placeholder="Pick an organization" />
             </SelectTrigger>
@@ -228,9 +246,20 @@ function OAuthAuthorizePage() {
                   {o.name}
                 </SelectItem>
               ))}
+              <SelectItem value={PERSONAL_SCOPE}>Personal flight log only (no school)</SelectItem>
             </SelectContent>
           </Select>
         </div>
+      )}
+
+      {organizations.length === 0 && (
+        <p className="mt-4 text-xs leading-relaxed text-muted-foreground">
+          Connecting for a flight school, club, or shop instead?{" "}
+          <Link to="/onboarding" onClick={park} className="font-medium text-foreground hover:text-primary">
+            Set up or join an organization first
+          </Link>
+          .
+        </p>
       )}
 
       {error && <p className="mt-6 rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
@@ -240,7 +269,7 @@ function OAuthAuthorizePage() {
           {busy === "deny" && <Loader2 className="size-4 animate-spin" />}
           Cancel
         </Button>
-        <Button size="lg" className={AUTH_CONTROL} disabled={!!busy || !orgId} onClick={() => void answer(true)}>
+        <Button size="lg" className={AUTH_CONTROL} disabled={!!busy || (!isPersonal && !orgId)} onClick={() => void answer(true)}>
           {busy === "allow" && <Loader2 className="size-4 animate-spin" />}
           Allow
         </Button>

@@ -1,0 +1,940 @@
+import * as React from "react";
+import { Link } from "@tanstack/react-router";
+import {
+  CheckCircle2,
+  Clock,
+  Loader2,
+  Lock,
+  Plus,
+  Receipt,
+  ShieldCheck,
+  Trash2,
+  X,
+} from "lucide-react";
+import { toast } from "sonner";
+import {
+  FLIGHT_CATEGORY_CLASSES,
+  formatTenthsHours,
+  parseHoursInputToTenths,
+  useCreateFlightLogEntry,
+  useDeleteFlightLogEntry,
+  useRequestFlightLogSignature,
+  useUpdateFlightLogEntry,
+  useUpsertReservationLogEntry,
+  type FlightCategoryClass,
+  type FlightLogApproach,
+  type FlightLogEntry,
+  type FlightLogEntryMutationInput,
+  type FlightLogRole,
+} from "@/lib/flight-log";
+import { ApiError } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
+import { formatMoney } from "@/lib/utils";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
+
+interface FlightLogEntryDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** When null, creates a brand-new manual flight. When provided, edits or enriches that entry. */
+  entry: FlightLogEntry | null;
+}
+
+const APPROACH_TYPES = [
+  "ILS",
+  "RNAV (GPS)",
+  "LPV",
+  "LOC",
+  "VOR",
+  "NDB",
+  "BC",
+  "ASR",
+  "PAR",
+  "LDA",
+  "SDF",
+  "Visual",
+];
+
+function todayYmd(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function tenthsOrEmpty(t: number | null | undefined): string {
+  return t && t > 0 ? formatTenthsHours(t) : "";
+}
+
+function intOrEmpty(n: number | null | undefined): string {
+  return n && n > 0 ? String(n) : "";
+}
+
+function parseNonNegInt(raw: string): number {
+  const n = Number.parseInt(raw.trim(), 10);
+  if (!Number.isFinite(n) || n < 0) return 0;
+  return Math.min(999, n);
+}
+
+export function FlightLogEntryDialog({
+  open,
+  onOpenChange,
+  entry,
+}: FlightLogEntryDialogProps) {
+  const { organization } = useAuth();
+  const createMut = useCreateFlightLogEntry();
+  const updateMut = useUpdateFlightLogEntry();
+  const upsertResMut = useUpsertReservationLogEntry();
+  const deleteMut = useDeleteFlightLogEntry();
+  const reqSigMut = useRequestFlightLogSignature();
+
+  const isSigned = Boolean(entry?.signature?.signedAt);
+  const isSignaturePending = Boolean(entry?.signature?.requestedAt && !isSigned);
+  const isReservation = entry?.reservationId != null;
+
+  const [date, setDate] = React.useState(todayYmd());
+  const [flightType, setFlightType] = React.useState("solo");
+  const [roleOnFlight, setRoleOnFlight] = React.useState<FlightLogRole>("student");
+  const [tailNumber, setTailNumber] = React.useState("");
+  const [makeModel, setMakeModel] = React.useState("");
+  const [categoryClass, setCategoryClass] = React.useState<FlightCategoryClass>("ASEL");
+  const [departureIcao, setDepartureIcao] = React.useState("");
+  const [destinationIcao, setDestinationIcao] = React.useState("");
+  const [route, setRoute] = React.useState("");
+
+  const [totalStr, setTotalStr] = React.useState("");
+  const [picStr, setPicStr] = React.useState("");
+  const [sicStr, setSicStr] = React.useState("");
+  const [dualRecvStr, setDualRecvStr] = React.useState("");
+  const [dualGivenStr, setDualGivenStr] = React.useState("");
+  const [soloStr, setSoloStr] = React.useState("");
+  const [nightStr, setNightStr] = React.useState("");
+  const [xcStr, setXcStr] = React.useState("");
+  const [actualInstStr, setActualInstStr] = React.useState("");
+  const [simInstStr, setSimInstStr] = React.useState("");
+  const [simStr, setSimStr] = React.useState("");
+  const [groundStr, setGroundStr] = React.useState("");
+
+  const [dayTakeoffsStr, setDayTakeoffsStr] = React.useState("");
+  const [dayLandingsStr, setDayLandingsStr] = React.useState("");
+  const [nightTakeoffsStr, setNightTakeoffsStr] = React.useState("");
+  const [nightLandingsStr, setNightLandingsStr] = React.useState("");
+  const [holdsStr, setHoldsStr] = React.useState("");
+  const [approaches, setApproaches] = React.useState<FlightLogApproach[]>([]);
+
+  const [isFlightReview, setIsFlightReview] = React.useState(false);
+  const [isIpc, setIsIpc] = React.useState(false);
+  const [isCheckride, setIsCheckride] = React.useState(false);
+
+  const [instructorName, setInstructorName] = React.useState("");
+  const [remarks, setRemarks] = React.useState("");
+  const [confirmDelete, setConfirmDelete] = React.useState(false);
+  const [formError, setFormError] = React.useState<string | null>(null);
+
+  React.useEffect(() => {
+    if (!open) return;
+    setFormError(null);
+    setConfirmDelete(false);
+    if (!entry) {
+      setDate(todayYmd());
+      setFlightType("solo");
+      setRoleOnFlight("student");
+      setTailNumber("");
+      setMakeModel("");
+      setCategoryClass("ASEL");
+      setDepartureIcao("");
+      setDestinationIcao("");
+      setRoute("");
+      setTotalStr("");
+      setPicStr("");
+      setSicStr("");
+      setDualRecvStr("");
+      setDualGivenStr("");
+      setSoloStr("");
+      setNightStr("");
+      setXcStr("");
+      setActualInstStr("");
+      setSimInstStr("");
+      setSimStr("");
+      setGroundStr("");
+      setDayTakeoffsStr("");
+      setDayLandingsStr("");
+      setNightTakeoffsStr("");
+      setNightLandingsStr("");
+      setHoldsStr("");
+      setApproaches([]);
+      setIsFlightReview(false);
+      setIsIpc(false);
+      setIsCheckride(false);
+      setInstructorName("");
+      setRemarks("");
+      return;
+    }
+
+    setDate(entry.date);
+    setFlightType(entry.type || "solo");
+    setRoleOnFlight(entry.roleOnFlight);
+    setTailNumber(entry.tailNumber ?? "");
+    setMakeModel(entry.makeModel ?? "");
+    setCategoryClass(entry.categoryClass ?? "ASEL");
+    setDepartureIcao(entry.departureIcao ?? entry.locationIcao ?? "");
+    setDestinationIcao(entry.destinationIcao ?? entry.locationIcao ?? "");
+    setRoute(entry.route ?? "");
+    setTotalStr(tenthsOrEmpty(entry.flightTenths));
+    setPicStr(tenthsOrEmpty(entry.picTenths));
+    setSicStr(tenthsOrEmpty(entry.sicTenths));
+    setDualRecvStr(tenthsOrEmpty(entry.dualReceivedTenths));
+    setDualGivenStr(tenthsOrEmpty(entry.dualGivenTenths));
+    setSoloStr(tenthsOrEmpty(entry.soloTenths));
+    setNightStr(tenthsOrEmpty(entry.nightTenths));
+    setXcStr(tenthsOrEmpty(entry.crossCountryTenths));
+    setActualInstStr(tenthsOrEmpty(entry.actualInstrumentTenths));
+    setSimInstStr(tenthsOrEmpty(entry.simulatedInstrumentTenths));
+    setSimStr(tenthsOrEmpty(entry.simTenths));
+    setGroundStr(tenthsOrEmpty(entry.groundTenths));
+    setDayTakeoffsStr(intOrEmpty(entry.dayTakeoffs));
+    setDayLandingsStr(intOrEmpty(entry.dayLandingsFullStop));
+    setNightTakeoffsStr(intOrEmpty(entry.nightTakeoffs));
+    setNightLandingsStr(intOrEmpty(entry.nightLandingsFullStop));
+    setHoldsStr(intOrEmpty(entry.holds));
+    setApproaches(entry.approaches ? entry.approaches.map((a) => ({ ...a })) : []);
+    setIsFlightReview(Boolean(entry.isFlightReview));
+    setIsIpc(Boolean(entry.isIpc));
+    setIsCheckride(Boolean(entry.isCheckride));
+    setInstructorName(entry.instructorName ?? "");
+    setRemarks(entry.notes ?? "");
+  }, [open, entry]);
+
+  const saving =
+    createMut.isPending ||
+    updateMut.isPending ||
+    upsertResMut.isPending ||
+    deleteMut.isPending ||
+    reqSigMut.isPending;
+
+  function buildPayload(): FlightLogEntryMutationInput {
+    if (isSigned) {
+      return { remarks: remarks.trim() || null };
+    }
+    const rawTotal = parseHoursInputToTenths(totalStr);
+    const picTenths = parseHoursInputToTenths(picStr);
+    const sicTenths = parseHoursInputToTenths(sicStr);
+    const dualReceivedTenths = parseHoursInputToTenths(dualRecvStr);
+    const dualGivenTenths = parseHoursInputToTenths(dualGivenStr);
+    const soloTenths = parseHoursInputToTenths(soloStr);
+    const nightTenths = parseHoursInputToTenths(nightStr);
+    const crossCountryTenths = parseHoursInputToTenths(xcStr);
+    const actualInstrumentTenths = parseHoursInputToTenths(actualInstStr);
+    const simulatedInstrumentTenths = parseHoursInputToTenths(simInstStr);
+    const simTenths = parseHoursInputToTenths(simStr);
+    const groundTenths = parseHoursInputToTenths(groundStr);
+    // If pilot enters PIC/Dual/Solo/Night/XC on an aircraft flight without typing Total, infer Total.
+    const inferredTotal =
+      rawTotal > 0 || simTenths > 0 || groundTenths > 0
+        ? rawTotal
+        : Math.max(picTenths, sicTenths, dualReceivedTenths, dualGivenTenths, soloTenths, nightTenths, crossCountryTenths);
+
+    return {
+      date,
+      flightType,
+      roleOnFlight,
+      tailNumber: tailNumber.trim().toUpperCase() || null,
+      makeModel: makeModel.trim() || null,
+      categoryClass,
+      departureIcao: departureIcao.trim().toUpperCase() || null,
+      destinationIcao: destinationIcao.trim().toUpperCase() || null,
+      route: route.trim() || null,
+      hobbsOut: entry?.hobbsOut ?? null,
+      hobbsIn: entry?.hobbsIn ?? null,
+      tachOut: entry?.tachOut ?? null,
+      tachIn: entry?.tachIn ?? null,
+      totalTenths: inferredTotal,
+      picTenths,
+      sicTenths,
+      dualReceivedTenths,
+      dualGivenTenths,
+      soloTenths,
+      nightTenths,
+      crossCountryTenths,
+      actualInstrumentTenths,
+      simulatedInstrumentTenths,
+      simTenths,
+      groundTenths,
+      dayTakeoffs: parseNonNegInt(dayTakeoffsStr),
+      dayLandingsFullStop: parseNonNegInt(dayLandingsStr),
+      nightTakeoffs: parseNonNegInt(nightTakeoffsStr),
+      nightLandingsFullStop: parseNonNegInt(nightLandingsStr),
+      holds: parseNonNegInt(holdsStr),
+      approaches: approaches
+        .filter((a) => a.type.trim().length > 0 && a.count > 0)
+        .map((a) => ({
+          count: Math.max(1, Math.min(20, Math.round(a.count))),
+          type: a.type.trim(),
+          runway: a.runway?.trim() || null,
+          airport: a.airport?.trim().toUpperCase() || null,
+          notes: a.notes?.trim() || null,
+        })),
+      isFlightReview,
+      isIpc,
+      isCheckride,
+      instructorName: instructorName.trim() || null,
+      studentName: entry?.studentName ?? null,
+      remarks: remarks.trim() || null,
+    };
+  }
+
+  async function saveEntry(): Promise<FlightLogEntry | null> {
+    setFormError(null);
+    if (!isSigned && !date) {
+      setFormError("Please enter a flight date.");
+      return null;
+    }
+    const payload = buildPayload();
+    if (
+      !isSigned &&
+      (payload.totalTenths ?? 0) + (payload.simTenths ?? 0) + (payload.groundTenths ?? 0) <= 0
+    ) {
+      setFormError("Enter at least 0.1 hr of flight, simulator, or ground time.");
+      return null;
+    }
+    try {
+      if (!entry) {
+        return await createMut.mutateAsync(payload);
+      }
+      if (entry.logEntryId != null) {
+        return await updateMut.mutateAsync({ id: entry.logEntryId, input: payload });
+      }
+      if (entry.reservationId != null) {
+        return await upsertResMut.mutateAsync({
+          reservationId: entry.reservationId,
+          input: payload,
+        });
+      }
+      return await createMut.mutateAsync(payload);
+    } catch (err) {
+      const msg =
+        err instanceof ApiError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : "Could not save this flight log entry.";
+      setFormError(msg);
+      return null;
+    }
+  }
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    const saved = await saveEntry();
+    if (!saved) return;
+    toast.success(entry ? "Flight log entry saved." : "Flight logged.");
+    onOpenChange(false);
+  }
+
+  async function handleRequestSignature() {
+    setFormError(null);
+    try {
+      const saved = await saveEntry();
+      if (!saved) {
+        // saveEntry already populated formError; abort so we never request a signature on stale data.
+        return;
+      }
+      const targetId = saved.logEntryId ?? entry?.logEntryId ?? null;
+      if (!targetId) {
+        setFormError("Save this flight first before requesting an instructor signature.");
+        return;
+      }
+      await reqSigMut.mutateAsync(targetId);
+      toast.success("Signature requested from your instructor.");
+      onOpenChange(false);
+    } catch (err) {
+      const msg =
+        err instanceof ApiError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : "Could not request CFI signature.";
+      setFormError(msg);
+    }
+  }
+
+  async function handleDelete() {
+    if (!entry?.logEntryId) return;
+    try {
+      await deleteMut.mutateAsync(entry.logEntryId);
+      toast.success(
+        isReservation ? "Custom logbook overrides cleared." : "Flight log entry deleted."
+      );
+      onOpenChange(false);
+    } catch (err) {
+      const msg =
+        err instanceof ApiError ? err.message : "Could not delete this flight log entry.";
+      setFormError(msg);
+    }
+  }
+
+  function addApproach() {
+    setApproaches((prev) => [
+      ...prev,
+      {
+        count: 1,
+        type: "ILS",
+        runway: "",
+        airport: destinationIcao.trim().toUpperCase() || departureIcao.trim().toUpperCase() || "",
+        notes: "",
+      },
+    ]);
+  }
+
+  function updateApproach(idx: number, patch: Partial<FlightLogApproach>) {
+    setApproaches((prev) => prev.map((item, i) => (i === idx ? { ...item, ...patch } : item)));
+  }
+
+  function removeApproach(idx: number) {
+    setApproaches((prev) => prev.filter((_, i) => i !== idx));
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
+        <DialogHeader>
+          <div className="flex flex-wrap items-center gap-2">
+            <DialogTitle>
+              {!entry
+                ? "Log a flight"
+                : isReservation
+                  ? `Flight details (${entry.tailNumber ?? entry.date})`
+                  : `Edit flight (${entry.tailNumber ?? entry.date})`}
+            </DialogTitle>
+            {isReservation ? (
+              <Badge variant="secondary" className="text-[11px]">
+                Synced from AerScheduler
+              </Badge>
+            ) : null}
+            {isSigned ? (
+              <Badge className="gap-1 bg-emerald-600/15 text-emerald-700 hover:bg-emerald-600/15 dark:text-emerald-400">
+                <ShieldCheck className="size-3" /> CFI signed
+              </Badge>
+            ) : isSignaturePending ? (
+              <Badge variant="outline" className="gap-1">
+                <Clock className="size-3" /> Signature requested
+              </Badge>
+            ) : null}
+          </div>
+          <DialogDescription>
+            {isSigned
+              ? "Logged hours and training fields are locked per 14 CFR §61.51(h). You can still update your personal remarks."
+              : "Record FAA 14 CFR §61.51 hours, route, landings, approaches, and remarks. Hours are entered in tenths (for example, 1.4)."}
+          </DialogDescription>
+        </DialogHeader>
+
+        {entry?.signature?.signedAt ? (
+          <div className="flex items-start gap-2.5 rounded-lg border bg-muted/40 p-3 text-xs">
+            <Lock className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            <div className="space-y-0.5">
+              <div className="font-medium text-foreground">
+                Signed by {entry.signature.signerName ?? "Instructor"} · CFI #
+                {entry.signature.signerCertificateNumber}
+                {entry.signature.signerCertificateExpiry
+                  ? ` · Exp ${entry.signature.signerCertificateExpiry}`
+                  : ""}
+              </div>
+              {entry.signature.instructorRemarks ? (
+                <p className="text-muted-foreground">{entry.signature.instructorRemarks}</p>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+
+        {formError ? (
+          <div
+            role="alert"
+            className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+          >
+            {formError}
+          </div>
+        ) : null}
+
+        <form onSubmit={(e) => void handleSubmit(e)} className="space-y-5">
+          {/* Core flight & aircraft details */}
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            <div className="space-y-1">
+              <Label htmlFor="fl-date">Date</Label>
+              <Input
+                id="fl-date"
+                type="date"
+                value={date}
+                disabled={isSigned}
+                onChange={(e) => setDate(e.target.value)}
+                required
+              />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="fl-tail">Tail / Ident</Label>
+              <Input
+                id="fl-tail"
+                placeholder="N172TS"
+                value={tailNumber}
+                disabled={isSigned}
+                onChange={(e) => setTailNumber(e.target.value.toUpperCase())}
+              />
+            </div>
+            <div className="col-span-2 space-y-1 sm:col-span-1">
+              <Label htmlFor="fl-model">Make & model</Label>
+              <Input
+                id="fl-model"
+                placeholder="Cessna 172S"
+                value={makeModel}
+                disabled={isSigned}
+                onChange={(e) => setMakeModel(e.target.value)}
+              />
+            </div>
+
+            <div className="min-w-0 space-y-1">
+              <Label>Category / Class</Label>
+              <Select
+                value={categoryClass}
+                disabled={isSigned}
+                onValueChange={(v) => setCategoryClass(v as FlightCategoryClass)}
+              >
+                <SelectTrigger id="fl-cat" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {FLIGHT_CATEGORY_CLASSES.map((c) => (
+                    <SelectItem key={c.value} value={c.value}>
+                      {c.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="min-w-0 space-y-1">
+              <Label>Flight type</Label>
+              <Select value={flightType} disabled={isSigned} onValueChange={setFlightType}>
+                <SelectTrigger id="fl-type" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="solo">Solo / PIC</SelectItem>
+                  <SelectItem value="dual">Dual instruction</SelectItem>
+                  <SelectItem value="instructor">Instruction given</SelectItem>
+                  <SelectItem value="rental">Rental</SelectItem>
+                  <SelectItem value="shared">Shared flight</SelectItem>
+                  <SelectItem value="sim">Simulator / ATD</SelectItem>
+                  <SelectItem value="ground">Ground training</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-1">
+              <Label htmlFor="fl-cfi">Instructor name</Label>
+              <Input
+                id="fl-cfi"
+                placeholder="Optional"
+                value={instructorName}
+                disabled={isSigned}
+                onChange={(e) => setInstructorName(e.target.value)}
+              />
+            </div>
+          </div>
+
+          {/* Route */}
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div className="space-y-1">
+              <Label htmlFor="fl-dep">From (ICAO)</Label>
+              <Input
+                id="fl-dep"
+                placeholder="KAPA"
+                value={departureIcao}
+                disabled={isSigned}
+                onChange={(e) => setDepartureIcao(e.target.value.toUpperCase())}
+              />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="fl-dest">To (ICAO)</Label>
+              <Input
+                id="fl-dest"
+                placeholder="KCOS"
+                value={destinationIcao}
+                disabled={isSigned}
+                onChange={(e) => setDestinationIcao(e.target.value.toUpperCase())}
+              />
+            </div>
+            <div className="col-span-2 space-y-1">
+              <Label htmlFor="fl-route">Route</Label>
+              <Input
+                id="fl-route"
+                placeholder="KAPA KCOS KAPA"
+                value={route}
+                disabled={isSigned}
+                onChange={(e) => setRoute(e.target.value)}
+              />
+            </div>
+          </div>
+
+          {/* Flight hours (decimal tenths) */}
+          <div className="space-y-2">
+            <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+              Flight & training time (hours)
+            </div>
+            <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4">
+              <HourField id="fl-total" label="Total" value={totalStr} onChange={setTotalStr} disabled={isSigned} />
+              <HourField id="fl-pic" label="PIC" value={picStr} onChange={setPicStr} disabled={isSigned} />
+              <HourField id="fl-dual-r" label="Dual recv" value={dualRecvStr} onChange={setDualRecvStr} disabled={isSigned} />
+              <HourField id="fl-solo" label="Solo" value={soloStr} onChange={setSoloStr} disabled={isSigned} />
+              <HourField id="fl-night" label="Night" value={nightStr} onChange={setNightStr} disabled={isSigned} />
+              <HourField id="fl-xc" label="Cross-country" value={xcStr} onChange={setXcStr} disabled={isSigned} />
+              <HourField id="fl-act-inst" label="Actual inst" value={actualInstStr} onChange={setActualInstStr} disabled={isSigned} />
+              <HourField id="fl-sim-inst" label="Sim inst (hood)" value={simInstStr} onChange={setSimInstStr} disabled={isSigned} />
+              <HourField id="fl-sim" label="Sim / ATD" value={simStr} onChange={setSimStr} disabled={isSigned} />
+              <HourField id="fl-ground" label="Ground" value={groundStr} onChange={setGroundStr} disabled={isSigned} />
+              <HourField id="fl-dual-g" label="Dual given" value={dualGivenStr} onChange={setDualGivenStr} disabled={isSigned} />
+              <HourField id="fl-sic" label="SIC" value={sicStr} onChange={setSicStr} disabled={isSigned} />
+            </div>
+          </div>
+
+          {/* Takeoffs, landings, holds */}
+          <div className="space-y-2">
+            <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+              Takeoffs, full-stop landings, and holds (for 14 CFR §61.57 currency)
+            </div>
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-5">
+              <CountField id="fl-dto" label="Day T/O" value={dayTakeoffsStr} onChange={setDayTakeoffsStr} disabled={isSigned} />
+              <CountField id="fl-dldg" label="Day FS Ldg" value={dayLandingsStr} onChange={setDayLandingsStr} disabled={isSigned} />
+              <CountField id="fl-nto" label="Night T/O" value={nightTakeoffsStr} onChange={setNightTakeoffsStr} disabled={isSigned} />
+              <CountField id="fl-nldg" label="Night FS Ldg" value={nightLandingsStr} onChange={setNightLandingsStr} disabled={isSigned} />
+              <CountField id="fl-holds" label="IFR Holds" value={holdsStr} onChange={setHoldsStr} disabled={isSigned} />
+            </div>
+          </div>
+
+          {/* Structured instrument approaches */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                Instrument approaches
+              </div>
+              {!isSigned ? (
+                <Button type="button" variant="outline" size="sm" className="h-7 text-xs" onClick={addApproach}>
+                  <Plus className="size-3.5" /> Add approach
+                </Button>
+              ) : null}
+            </div>
+            {approaches.length > 0 ? (
+              <div className="space-y-2">
+                {approaches.map((a, idx) => (
+                  <div
+                    key={idx}
+                    className="grid grid-cols-6 items-center gap-2 rounded-lg border bg-muted/20 p-2 sm:grid-cols-12"
+                  >
+                    <div className="col-span-2 min-w-0 sm:col-span-2">
+                      <Input
+                        type="number"
+                        min={1}
+                        max={20}
+                        aria-label="Approach count"
+                        value={a.count === 0 ? "" : a.count}
+                        disabled={isSigned}
+                        onChange={(e) => {
+                          const raw = e.target.value.trim();
+                          updateApproach(idx, {
+                            count: raw === "" ? 0 : Math.min(20, Math.max(0, Number.parseInt(raw, 10) || 0)),
+                          });
+                        }}
+                        onBlur={() => {
+                          if (a.count < 1) updateApproach(idx, { count: 1 });
+                        }}
+                      />
+                    </div>
+                    <div className="col-span-4 min-w-0 sm:col-span-4">
+                      <Select
+                        value={a.type || "ILS"}
+                        disabled={isSigned}
+                        onValueChange={(v) => updateApproach(idx, { type: v })}
+                      >
+                        <SelectTrigger aria-label="Approach type" className="w-full">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {a.type && !APPROACH_TYPES.includes(a.type) ? (
+                            <SelectItem value={a.type}>{a.type}</SelectItem>
+                          ) : null}
+                          {APPROACH_TYPES.map((t) => (
+                            <SelectItem key={t} value={t}>
+                              {t}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="col-span-2 sm:col-span-2">
+                      <Input
+                        placeholder="Rwy"
+                        aria-label="Runway"
+                        value={a.runway ?? ""}
+                        disabled={isSigned}
+                        onChange={(e) => updateApproach(idx, { runway: e.target.value })}
+                      />
+                    </div>
+                    <div className="col-span-3 sm:col-span-3">
+                      <Input
+                        placeholder="Airport"
+                        aria-label="Airport ICAO"
+                        value={a.airport ?? ""}
+                        disabled={isSigned}
+                        onChange={(e) => updateApproach(idx, { airport: e.target.value.toUpperCase() })}
+                      />
+                    </div>
+                    <div className="col-span-1 flex justify-end">
+                      {!isSigned ? (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="size-7 text-muted-foreground"
+                          onClick={() => removeApproach(idx)}
+                          aria-label="Remove approach"
+                        >
+                          <X className="size-3.5" />
+                        </Button>
+                      ) : null}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-muted-foreground">No approaches logged on this flight.</p>
+            )}
+          </div>
+
+          {/* Proficiency flags */}
+          <div className="flex flex-wrap items-center gap-5 rounded-lg border bg-muted/20 px-3 py-2.5">
+            <label className="flex items-center gap-2 text-xs font-medium">
+              <Checkbox
+                checked={isFlightReview}
+                disabled={isSigned}
+                onCheckedChange={(v) => setIsFlightReview(Boolean(v))}
+              />
+              Flight Review (BFR · §61.56)
+            </label>
+            <label className="flex items-center gap-2 text-xs font-medium">
+              <Checkbox
+                checked={isIpc}
+                disabled={isSigned}
+                onCheckedChange={(v) => setIsIpc(Boolean(v))}
+              />
+              IPC (§61.57(d))
+            </label>
+            <label className="flex items-center gap-2 text-xs font-medium">
+              <Checkbox
+                checked={isCheckride}
+                disabled={isSigned}
+                onCheckedChange={(v) => setIsCheckride(Boolean(v))}
+              />
+              Practical test / Checkride
+            </label>
+          </div>
+
+          {/* Remarks */}
+          <div className="space-y-1">
+            <Label htmlFor="fl-remarks">Remarks</Label>
+            <Textarea
+              id="fl-remarks"
+              rows={3}
+              placeholder="Maneuvers, weather notes, airports visited, or checkride prep notes..."
+              value={remarks}
+              onChange={(e) => setRemarks(e.target.value)}
+            />
+          </div>
+
+          {/* Linked invoice / lesson info */}
+          {entry && (entry.invoiceId != null || entry.lessonName) ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/20 px-3 py-2 text-xs">
+              {entry.lessonName ? (
+                <span className="text-muted-foreground">
+                  Lesson: <strong className="text-foreground">{entry.lessonName}</strong>
+                  {entry.lessonGrade ? ` (${entry.lessonGrade})` : ""}
+                </span>
+              ) : (
+                <span />
+              )}
+              {entry.invoiceId != null &&
+              organization != null &&
+              entry.organizationId === organization.id ? (
+                <Link
+                  to="/me/invoices"
+                  search={{ tab: "invoices", invoice: entry.invoiceId }}
+                  className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
+                >
+                  <Receipt className="size-3.5" />
+                  Invoice{" "}
+                  {entry.invoiceTotalCents != null ? formatMoney(entry.invoiceTotalCents) : ""}
+                </Link>
+              ) : null}
+            </div>
+          ) : null}
+
+          <DialogFooter className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-wrap items-center gap-2">
+              {entry?.logEntryId != null && !isSigned ? (
+                confirmDelete ? (
+                  <div className="flex items-center gap-1.5">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={saving}
+                      onClick={() => void handleDelete()}
+                    >
+                      Confirm {isReservation ? "reset" : "delete"}
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setConfirmDelete(false)}
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+                ) : (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={saving}
+                    onClick={() => setConfirmDelete(true)}
+                  >
+                    <Trash2 className="size-3.5" />
+                    {isReservation ? "Reset overrides" : "Delete"}
+                  </Button>
+                )
+              ) : null}
+
+              {entry &&
+              !isSigned &&
+              !isSignaturePending &&
+              entry.roleOnFlight !== "instructor" &&
+              (entry.organizationId != null || entry.reservationId != null) ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={saving}
+                  onClick={() => void handleRequestSignature()}
+                >
+                  <CheckCircle2 className="size-3.5" />
+                  Request CFI signature
+                </Button>
+              ) : null}
+            </div>
+
+            <div className="flex items-center justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={saving}
+                onClick={() => onOpenChange(false)}
+              >
+                Cancel
+              </Button>
+              <Button type="submit" disabled={saving}>
+                {saving ? <Loader2 className="size-4 animate-spin" /> : null}
+                {isSigned ? "Save remarks" : entry ? "Save changes" : "Log flight"}
+              </Button>
+            </div>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function HourField({
+  id,
+  label,
+  value,
+  onChange,
+  disabled,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <div className="space-y-1">
+      <Label htmlFor={id} className="text-xs">
+        {label}
+      </Label>
+      <Input
+        id={id}
+        type="number"
+        step="0.1"
+        min="0"
+        placeholder="0.0"
+        inputMode="decimal"
+        className="tabular-nums"
+        value={value}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    </div>
+  );
+}
+
+function CountField({
+  id,
+  label,
+  value,
+  onChange,
+  disabled,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <div className="space-y-1">
+      <Label htmlFor={id} className="text-xs">
+        {label}
+      </Label>
+      <Input
+        id={id}
+        type="number"
+        step="1"
+        min="0"
+        placeholder="0"
+        inputMode="numeric"
+        className="tabular-nums"
+        value={value}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    </div>
+  );
+}

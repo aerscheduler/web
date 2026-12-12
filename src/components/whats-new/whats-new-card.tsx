@@ -72,7 +72,7 @@ export function WhatsNewCard({ placement }: { placement: "floating" | "drawer" }
       }}
       data-testid="whats-new-card"
       className={cn(
-        "cursor-pointer rounded-[10px] border bg-popover p-3 text-left text-popover-foreground transition-[transform,border-color] duration-150 outline-none hover:-translate-y-px hover:border-input focus-visible:ring-[3px] focus-visible:ring-ring/50",
+        "cursor-pointer rounded-[10px] border bg-popover p-3 text-left text-popover-foreground transition-[transform,border-color] duration-150 outline-none hover:-translate-y-px hover:border-input focus-visible:ring-[3px] focus-visible:ring-ring/50 print:hidden",
         placement === "floating"
           ? "fixed bottom-4 left-4 z-40 w-[320px] animate-in fade-in-0 slide-in-from-bottom-2 duration-300"
           : "relative"

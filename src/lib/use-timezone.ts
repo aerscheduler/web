@@ -68,7 +68,7 @@ export interface TimeZoneContext {
  */
 export function useTimeZone(location?: Location | null): TimeZoneContext {
   const { organization } = useAuth();
-  const prefs = useTimeZonePreferences();
+  const prefs = useTimeZonePreferences({ enabled: organization != null });
 
   const orgZone = organization?.timeZone ?? null;
   const locationZone = location?.timeZone ?? null;

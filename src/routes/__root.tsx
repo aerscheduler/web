@@ -8,7 +8,7 @@ import { SessionWatcher } from "@/components/session-watcher";
 import { ReservationTypeColorStyle } from "@/components/reservation-type-color-style";
 import { DemoWatcher } from "@/components/demo/demo-watcher";
 import { ConsentBanner } from "@/components/consent-banner";
-import { isOutsideOwnerSync } from "@/lib/auth";
+import { hasActiveOrg, isOutsideOwnerSync } from "@/lib/auth";
 import { useOrgLedgerSettings } from "@/features/queries";
 import { getToken } from "@/lib/api";
 
@@ -30,6 +30,7 @@ const TITLES: Array<[string, string]> = [
   ["/me/notifications", "Notification settings"],
   // Without it My training fell through to "/me" and read "Home", in the tab and on the
   // Back link of the training record you open from it.
+  ["/me/logbook", "Flight log"],
   ["/me/training", "My training"],
   ["/me", "Home"],
   ["/dashboard", "Dashboard"],
@@ -65,7 +66,7 @@ function RouteTitle() {
   // Not for an aircraft owner from outside the organization: the school's ledger is not theirs
   // to read, and their bills are always invoices.
   const ledgerQ = useOrgLedgerSettings({
-    enabled: !!getToken() && !pathname.startsWith("/book") && !isOutsideOwnerSync(),
+    enabled: !!getToken() && hasActiveOrg() && !pathname.startsWith("/book") && !isOutsideOwnerSync(),
   });
   const match = TITLES.find(([p]) => pathname === p || pathname.startsWith(p + "/"));
   let label = match?.[1];

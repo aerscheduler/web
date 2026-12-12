@@ -48,11 +48,13 @@ function ProfilePage() {
   // Availability is only relevant to people students book against (instructors),
   // matching where it used to live in the nav. Tab list is shared with the palette.
   // Standby tab only when the school has slot offers enabled (default on).
-  const visible = PROFILE_TABS.filter(
-    (t) =>
-      (!t.canShow || t.canShow(roles)) &&
-      (t.value !== "standby" || slotOffersOn)
-  );
+  // Org-less Personal Pilots only see Profile and Security (which includes Connected AI apps).
+  const visible = PROFILE_TABS.filter((t) => {
+    if (!organization) {
+      return t.value === "profile" || t.value === "security";
+    }
+    return (!t.canShow || t.canShow(roles)) && (t.value !== "standby" || slotOffersOn);
+  });
   const allowed = new Set(visible.map((t) => t.value));
   const active: ProfileTab = tab && allowed.has(tab) ? tab : "profile";
   const sections: RailSection[] = [{ items: visible }];
@@ -66,7 +68,11 @@ function ProfilePage() {
       <TableView.Header>
         <PageHeader
           title="Profile & account"
-          subtitle="Manage your personal details, availability, and payment methods."
+          subtitle={
+            organization
+              ? "Manage your personal details, availability, and payment methods."
+              : "Manage your personal details, security, and connected AI apps."
+          }
         />
       </TableView.Header>
 
@@ -85,51 +91,54 @@ function ProfilePage() {
               {/* Directly under who-you-are, because "what am I on and what does it cost" is
                   the first question a club member has about their own account. Renders nothing
                   when they are not on a plan. */}
-              <MyMembershipCard />
-              <ContactDetailsCard />
+              {organization && <MyMembershipCard />}
+              {organization && <ContactDetailsCard />}
               {/* Only for the people who sign inspections off. On a student's profile it
                   would be a question they cannot answer, sitting above their emergency
                   contacts. */}
-              {(roles.includes("technician") || roles.includes("admin") || roles.includes("owner")) && (
-                <MechanicCertificateCard />
-              )}
-              <EmergencyContactsCard userId={user?.id ?? null} />
+              {organization &&
+                (roles.includes("technician") || roles.includes("admin") || roles.includes("owner")) && (
+                  <MechanicCertificateCard />
+                )}
+              {organization && <EmergencyContactsCard userId={user?.id ?? null} />}
               <AppearanceCard />
               {/* Lives on the profile tab rather than its own: it's a personal preference, and
                   most people will set it once when they first travel and never look again. */}
-              <MyTimeZoneCard />
-              <div className="flex items-center justify-between gap-4 rounded-xl border border-border bg-card p-4">
-                <div className="flex items-start gap-3">
-                  <Bell className="mt-0.5 size-4 text-muted-foreground" />
-                  <div>
-                    <p className="text-sm font-medium">Notifications</p>
-                    <p className="text-xs text-muted-foreground">
-                      Choose which booking, billing, and organization emails and push alerts you receive.
-                    </p>
+              {organization && <MyTimeZoneCard />}
+              {organization && (
+                <div className="flex items-center justify-between gap-4 rounded-xl border border-border bg-card p-4">
+                  <div className="flex items-start gap-3">
+                    <Bell className="mt-0.5 size-4 text-muted-foreground" />
+                    <div>
+                      <p className="text-sm font-medium">Notifications</p>
+                      <p className="text-xs text-muted-foreground">
+                        Choose which booking, billing, and organization emails and push alerts you receive.
+                      </p>
+                    </div>
                   </div>
+                  <Button asChild variant="outline" size="sm">
+                    <Link to="/me/notifications">Manage</Link>
+                  </Button>
                 </div>
-                <Button asChild variant="outline" size="sm">
-                  <Link to="/me/notifications">Manage</Link>
-                </Button>
-              </div>
+              )}
             </>
           )}
           {active === "security" && (
             <>
               <SecurityCard />
               <ConnectedAppsCard />
-              <LeaveOrganizationCard />
+              {organization && <LeaveOrganizationCard />}
             </>
           )}
-          {active === "calendar" && (
+          {organization && active === "calendar" && (
             <>
               <GoogleCalendarCard />
               <ZoomCard />
             </>
           )}
-          {active === "availability" && allowed.has("availability") && <AvailabilityEditor />}
-          {active === "standby" && allowed.has("standby") && <StandbyPreferencesPanel />}
-          {active === "payments" && <PaymentMethodsPanel />}
+          {organization && active === "availability" && allowed.has("availability") && <AvailabilityEditor />}
+          {organization && active === "standby" && allowed.has("standby") && <StandbyPreferencesPanel />}
+          {organization && active === "payments" && <PaymentMethodsPanel />}
         </div>
       </div>
     </TableView>

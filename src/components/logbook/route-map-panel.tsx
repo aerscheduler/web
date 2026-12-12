@@ -2,7 +2,18 @@ import * as React from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { useTheme } from "next-themes";
-import { Compass, Globe2, LocateFixed, MapPin, Moon, Navigation, Route, Sun } from "lucide-react";
+import {
+  Compass,
+  Globe2,
+  LocateFixed,
+  MapPin,
+  Maximize2,
+  Minimize2,
+  Moon,
+  Navigation,
+  Route,
+  Sun,
+} from "lucide-react";
 import type { FlightLogRouteMap, RouteMapAirport, RouteMapLeg } from "@/lib/flight-log";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -68,6 +79,7 @@ export function RouteMapPanel({ routeMap, onSelectAirport }: RouteMapPanelProps)
   const { resolvedTheme } = useTheme();
   const [mapStyleOverride, setMapStyleOverride] = React.useState<"dark" | "light" | null>(null);
   const isDarkMap = mapStyleOverride ? mapStyleOverride === "dark" : resolvedTheme === "dark";
+  const [isFullscreen, setIsFullscreen] = React.useState(false);
 
   const [hoveredLeg, setHoveredLeg] = React.useState<RouteMapLeg | null>(null);
   const [hoveredAirport, setHoveredAirport] = React.useState<RouteMapAirport | null>(null);
@@ -94,6 +106,28 @@ export function RouteMapPanel({ routeMap, onSelectAirport }: RouteMapPanelProps)
     const bounds = L.latLngBounds(airports.map((a) => [a.lat, a.lon] as [number, number]));
     map.fitBounds(bounds, { padding: [64, 64], maxZoom: 8, animate: true });
   }, [airports]);
+
+  // Reflow Leaflet and handle Escape cleanly when toggling full-screen mode.
+  React.useEffect(() => {
+    const id = window.requestAnimationFrame(() => {
+      const map = mapRef.current;
+      if (!map) return;
+      map.invalidateSize();
+      if (airports.length > 1) {
+        const bounds = L.latLngBounds(airports.map((a) => [a.lat, a.lon] as [number, number]));
+        map.fitBounds(bounds, { padding: [64, 64], maxZoom: 8, animate: false });
+      }
+    });
+    if (!isFullscreen) return () => window.cancelAnimationFrame(id);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setIsFullscreen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.cancelAnimationFrame(id);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [isFullscreen, airports]);
 
   // Initialize Leaflet map once when airports exist.
   React.useEffect(() => {
@@ -323,8 +357,14 @@ export function RouteMapPanel({ routeMap, onSelectAirport }: RouteMapPanelProps)
       </div>
 
       {/* Interactive map card */}
-      <Card className="overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b px-5 py-3.5">
+      <Card
+        className={
+          isFullscreen
+            ? "fixed inset-0 z-50 flex flex-col overflow-hidden rounded-none border-0 bg-background"
+            : "overflow-hidden"
+        }
+      >
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b px-5 py-3.5">
           <div className="space-y-0.5">
             <h2 className="text-sm font-semibold text-foreground">Career flight route map</h2>
             <p className="text-xs text-muted-foreground">
@@ -372,6 +412,23 @@ export function RouteMapPanel({ routeMap, onSelectAirport }: RouteMapPanelProps)
                 >
                   <LocateFixed className="size-3.5" /> Fit routes
                 </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-7 px-2.5 text-xs"
+                  onClick={() => setIsFullscreen((v) => !v)}
+                >
+                  {isFullscreen ? (
+                    <>
+                      <Minimize2 className="size-3.5" /> Exit full screen
+                    </>
+                  ) : (
+                    <>
+                      <Maximize2 className="size-3.5" /> Full screen
+                    </>
+                  )}
+                </Button>
               </>
             ) : null}
           </div>
@@ -389,7 +446,11 @@ export function RouteMapPanel({ routeMap, onSelectAirport }: RouteMapPanelProps)
         ) : (
           <div
             ref={containerRef}
-            className="h-[400px] w-full bg-slate-100 dark:bg-slate-950"
+            className={
+              isFullscreen
+                ? "min-h-0 w-full flex-1 bg-slate-100 dark:bg-slate-950"
+                : "h-[400px] w-full bg-slate-100 dark:bg-slate-950"
+            }
             aria-label="Interactive career flight route map"
           />
         )}

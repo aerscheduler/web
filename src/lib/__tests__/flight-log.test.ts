@@ -4,6 +4,7 @@ import {
   buildMyFlightbookCsv,
   filterFlightLogEntries,
   formatTenthsHours,
+  sortFlightLogEntries,
   type FlightLogEntry,
 } from "../flight-log";
 
@@ -78,12 +79,46 @@ describe("filterFlightLogEntries", () => {
     ).toEqual([2]);
   });
 
-  it("filters by inclusive date range", () => {
+  it("filters by inclusive date range (YYYY-MM-DD and ISO)", () => {
     expect(
       filterFlightLogEntries(entries, { from: "2026-12-01", to: "2026-12-05" }).map(
         (e) => e.reservationId
       )
     ).toEqual([2, 3]);
+    expect(
+      filterFlightLogEntries(entries, {
+        from: "2026-12-01T00:00:00.000Z",
+        to: "2026-12-05T23:59:59.999Z",
+      }).map((e) => e.reservationId)
+    ).toEqual([2, 3]);
+  });
+
+  it("supports multi-select types, resourceIds, and text search", () => {
+    const rich: FlightLogEntry[] = [
+      sampleEntry({ reservationId: 1, type: "dual", tailNumber: "N172SP", instructorName: "Taylor CFI", lessonName: "Steep Turns" }),
+      sampleEntry({ reservationId: 2, type: "solo", tailNumber: "N182RG", instructorName: null, notes: "Solo XC to KDEN" }),
+      sampleEntry({ reservationId: 3, type: "sim", tailNumber: "AATD-1", instructorName: "Jordan CFI" }),
+    ];
+    expect(
+      filterFlightLogEntries(rich, { types: ["dual", "sim"] }).map((e) => e.reservationId)
+    ).toEqual([1, 3]);
+    expect(filterFlightLogEntries(rich, { q: "kden" }).map((e) => e.reservationId)).toEqual([2]);
+    expect(filterFlightLogEntries(rich, { q: "jordan" }).map((e) => e.reservationId)).toEqual([3]);
+  });
+});
+
+describe("sortFlightLogEntries", () => {
+  const entries: FlightLogEntry[] = [
+    sampleEntry({ reservationId: 1, start: "2026-12-01T15:00:00.000Z", tailNumber: "N200", flightTenths: 12, invoiceTotalCents: 20000 }),
+    sampleEntry({ reservationId: 2, start: "2026-12-05T15:00:00.000Z", tailNumber: "N100", flightTenths: 24, invoiceTotalCents: 45000 }),
+    sampleEntry({ reservationId: 3, start: "2026-12-03T15:00:00.000Z", tailNumber: null, flightTenths: 0, groundTenths: 10, invoiceTotalCents: null }),
+  ];
+
+  it("defaults to newest first and sorts by column ascending/descending", () => {
+    expect(sortFlightLogEntries(entries, null).map((e) => e.reservationId)).toEqual([2, 3, 1]);
+    expect(sortFlightLogEntries(entries, { id: "hours", desc: true }).map((e) => e.reservationId)).toEqual([2, 1, 3]);
+    expect(sortFlightLogEntries(entries, { id: "hours", desc: false }).map((e) => e.reservationId)).toEqual([3, 1, 2]);
+    expect(sortFlightLogEntries(entries, { id: "aircraft", desc: false }).map((e) => e.reservationId)).toEqual([2, 1, 3]);
   });
 });
 

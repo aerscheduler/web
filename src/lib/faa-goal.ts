@@ -222,8 +222,8 @@ export function useMyFaaGoal(
   const { certificate, prior, enabled = true } = params;
   return useQuery({
     queryKey: [
-      "me",
       "faa-goal",
+      "me",
       certificate,
       prior.priorTotalTenths,
       prior.priorDualTenths,

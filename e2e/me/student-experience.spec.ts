@@ -59,6 +59,10 @@ test.describe("Student experience suite (Features 1 to 4)", () => {
     await expect(page.getByRole("heading", { name: /^Flight log$/i })).toBeVisible({
       timeout: 20_000,
     });
+    if ((logJson.data.entries as unknown[]).length > 0) {
+      await expect(page.getByRole("textbox", { name: /Search flight log/i })).toBeVisible();
+      await expect(page.getByRole("button", { name: /Filters/i })).toBeVisible();
+    }
   });
 
   test("Feature 2: /me/open-slots API and Find next open flight card on /me/book", async ({
@@ -79,9 +83,13 @@ test.describe("Student experience suite (Features 1 to 4)", () => {
 
     await page.goto("/me/book");
     await dismissCookieBanner(page);
-    await expect(page.getByText(/Find next open flight/i)).toBeVisible({ timeout: 20_000 });
-    await page.getByRole("button", { name: /^Solo$/i }).first().click();
-    await expect(page.getByText(/Find next open flight/i)).toBeVisible();
+    const finder = page.getByTestId("find-open-slot-card");
+    await expect(finder).toBeVisible({ timeout: 20_000 });
+    await expect(finder.getByRole("button", { name: /^Refresh$/i })).toHaveCount(0);
+    await expect(finder.getByRole("textbox", { name: /Search open flight slots/i })).toBeVisible();
+    await finder.getByRole("button", { name: /Filters/i }).click();
+    await expect(page.getByRole("menuitem", { name: /Flight type/i })).toBeVisible();
+    await page.keyboard.press("Escape");
   });
 
   test("Feature 3: /reservations/:id/companion API and Pre-flight companion card on booking page", async ({

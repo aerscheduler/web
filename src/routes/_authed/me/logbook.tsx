@@ -14,47 +14,78 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/lib/auth";
+import { useRealtime } from "@/lib/realtime";
 import {
   downloadFlightLogCsv,
+  entryTotalTenths,
   filterFlightLogEntries,
   formatTenthsHours,
+  sortFlightLogEntries,
   useMyFlightLog,
   type FlightLogCsvFormat,
   type FlightLogEntry,
 } from "@/lib/flight-log";
+import {
+  asFacetStrings,
+  useListQueryState,
+  validateListSearch,
+} from "@/lib/list-query-state";
+import { usePersistedState } from "@/hooks/use-persisted-state";
 import { formatDate, formatMoney } from "@/lib/utils";
 import { PageHeader } from "@/components/page-header";
 import { StatCard, StatGrid } from "@/components/stat-card";
 import { TableView } from "@/components/table-view";
+import { ListSearchBar, type FacetDef } from "@/components/list-filters";
 import {
-  EmptyState,
-  ErrorState,
-  TableSkeleton,
-  emptyFillClass,
-} from "@/components/states";
-import { Badge } from "@/components/ui/badge";
+  GroupByMenu,
+  ListTable,
+  ListTableSkeleton,
+  ListTag,
+  type ListTableColumn,
+  type ListTableGroup,
+  type ListTableRow,
+  type ListTableSort,
+} from "@/components/list-table";
+import { EmptyState, ErrorState, emptyFillClass } from "@/components/states";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
-  Table,
-  TBody,
-  TD,
-  TH,
-  THead,
-  TR,
-} from "@/components/ui/table";
+import { Card } from "@/components/ui/card";
+
+export const FACET_KEYS = ["type", "resourceId", "dateRange"] as const;
 
 export const Route = createFileRoute("/_authed/me/logbook")({
+  validateSearch: (s) => validateListSearch(s, [...FACET_KEYS]),
   component: MyFlightLogPage,
 });
+
+type LogGroupBy = "month" | "aircraft" | "type" | "none";
+
+const GROUP_BY_OPTIONS: { value: LogGroupBy; label: string }[] = [
+  { value: "month", label: "Month" },
+  { value: "aircraft", label: "Aircraft" },
+  { value: "type", label: "Type" },
+  { value: "none", label: "None" },
+];
+
+function asGroupBy(v: unknown): LogGroupBy {
+  return GROUP_BY_OPTIONS.some((o) => o.value === v) ? (v as LogGroupBy) : "month";
+}
+
+const TYPE_OPTIONS = [
+  { value: "dual", label: "Dual" },
+  { value: "solo", label: "Solo / Rental" },
+  { value: "sim", label: "Simulator" },
+  { value: "ground", label: "Ground" },
+];
+
+const TYPE_HUE: Record<string, string> = {
+  dual: "var(--res-dual)",
+  instructor: "var(--res-dual)",
+  solo: "var(--res-solo)",
+  rental: "var(--res-rental)",
+  shared: "var(--res-rental)",
+  sim: "var(--res-sim)",
+  ground: "var(--res-ground)",
+};
 
 function typeLabel(type: string): string {
   switch (type.toLowerCase()) {
@@ -77,19 +108,6 @@ function typeLabel(type: string): string {
   }
 }
 
-function entryPrimaryTenths(entry: FlightLogEntry): { label: string; value: string } {
-  if (entry.flightTenths > 0) {
-    return { label: "Flight", value: `${formatTenthsHours(entry.flightTenths)} hr` };
-  }
-  if (entry.simTenths > 0) {
-    return { label: "Sim", value: `${formatTenthsHours(entry.simTenths)} hr` };
-  }
-  if (entry.groundTenths > 0) {
-    return { label: "Ground", value: `${formatTenthsHours(entry.groundTenths)} hr` };
-  }
-  return { label: "Logged", value: "0.0 hr" };
-}
-
 function meterSummary(entry: FlightLogEntry): string | null {
   if (entry.hobbsOut != null && entry.hobbsIn != null) {
     return `Hobbs ${formatTenthsHours(entry.hobbsOut)} -> ${formatTenthsHours(entry.hobbsIn)}`;
@@ -100,12 +118,185 @@ function meterSummary(entry: FlightLogEntry): string | null {
   return null;
 }
 
+const COLUMNS: ListTableColumn[] = [
+  { id: "aircraft", header: "Aircraft", width: "11rem", sortable: true },
+  { id: "crew", header: "Crew", width: "10rem", sortable: true },
+  { id: "hours", header: "Time", width: "7.5rem", align: "end", narrow: "keep", sortable: true },
+  { id: "invoice", header: "Invoice", width: "6.5rem", align: "end", sortable: true },
+];
+
+function entryRow(entry: FlightLogEntry): ListTableRow {
+  const tenths = entryTotalTenths(entry);
+  const meters = meterSummary(entry);
+  const hue = TYPE_HUE[entry.type.toLowerCase()] ?? "var(--res-dual)";
+  const aircraftLine = entry.tailNumber ?? "Ground session";
+  const locationLine = [entry.makeModel, entry.locationIcao ?? entry.locationName]
+    .filter(Boolean)
+    .join(" · ");
+
+  const subtitleParts: string[] = [];
+  if (entry.lessonName) subtitleParts.push(entry.lessonName);
+  if (entry.notes) subtitleParts.push(entry.notes);
+  if (meters) subtitleParts.push(meters);
+
+  return {
+    id: String(entry.reservationId),
+    label: `${formatDate(entry.start, "MMM d, yyyy")} ${aircraftLine}`,
+    leading: (
+      <span
+        className="inline-block size-2 shrink-0 rounded-full"
+        style={{ backgroundColor: hue }}
+        aria-hidden
+      />
+    ),
+    title: (
+      <span className="tabular-nums font-medium">
+        {formatDate(entry.start, "MMM d, yyyy")}
+      </span>
+    ),
+    tags: (
+      <>
+        <ListTag>{typeLabel(entry.type)}</ListTag>
+        {entry.lessonGrade ? <ListTag>{entry.lessonGrade}</ListTag> : null}
+        {entry.roleOnFlight === "instructor" ? <ListTag>Instructor</ListTag> : null}
+      </>
+    ),
+    subtitle: subtitleParts.length > 0 ? subtitleParts.join(" · ") : undefined,
+    cells: {
+      aircraft: (
+        <span className="truncate">
+          <span className="font-medium text-foreground">{aircraftLine}</span>
+          {locationLine ? (
+            <span className="text-muted-foreground"> · {locationLine}</span>
+          ) : null}
+        </span>
+      ),
+      crew: entry.instructorName ? (
+        <span className="truncate">CFI: {entry.instructorName}</span>
+      ) : entry.studentName && entry.roleOnFlight === "instructor" ? (
+        <span className="truncate">Student: {entry.studentName}</span>
+      ) : (
+        <span className="text-muted-foreground">PIC / Solo</span>
+      ),
+      hours: (
+        <div className="tabular-nums text-right">
+          <div className="font-medium text-foreground">{formatTenthsHours(tenths)} hr</div>
+          {entry.flightTenths > 0 && entry.groundTenths > 0 ? (
+            <div className="text-[11px] text-muted-foreground">
+              +{formatTenthsHours(entry.groundTenths)} gnd
+            </div>
+          ) : null}
+        </div>
+      ),
+      invoice:
+        entry.invoiceId != null ? (
+          <Link
+            to="/me/invoices"
+            search={{ tab: "invoices", invoice: entry.invoiceId }}
+            onClick={(e) => e.stopPropagation()}
+            className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline tabular-nums"
+          >
+            <Receipt className="size-3.5" aria-hidden />
+            {entry.invoiceTotalCents != null
+              ? formatMoney(entry.invoiceTotalCents)
+              : "Invoice"}
+          </Link>
+        ) : (
+          <span className="text-muted-foreground">-</span>
+        ),
+    },
+  };
+}
+
+function buildGroups(entries: FlightLogEntry[], groupBy: LogGroupBy): ListTableGroup[] {
+  if (entries.length === 0) return [];
+  if (groupBy === "none") {
+    const total = entries.reduce((sum, e) => sum + entryTotalTenths(e), 0);
+    return [
+      {
+        id: "all",
+        label: "Completed flights",
+        count: entries.length,
+        summary: <span className="tabular-nums">{formatTenthsHours(total)} hr</span>,
+        rows: entries.map(entryRow),
+      },
+    ];
+  }
+
+  const map = new Map<
+    string,
+    { label: string; marker?: React.ReactNode; items: FlightLogEntry[] }
+  >();
+  for (const e of entries) {
+    let id: string;
+    let label: string;
+    let marker: React.ReactNode;
+    if (groupBy === "aircraft") {
+      id = e.resourceId != null ? `ac-${e.resourceId}` : "ac-none";
+      label = e.tailNumber
+        ? e.makeModel
+          ? `${e.tailNumber} (${e.makeModel})`
+          : e.tailNumber
+        : "Ground / No aircraft";
+    } else if (groupBy === "type") {
+      const k = e.type.toLowerCase();
+      id = `type-${k}`;
+      label = typeLabel(e.type);
+      marker = (
+        <span
+          className="inline-block size-2 rounded-full"
+          style={{ backgroundColor: TYPE_HUE[k] ?? "var(--res-dual)" }}
+          aria-hidden
+        />
+      );
+    } else {
+      id = e.date.slice(0, 7);
+      label = formatDate(e.start, "MMMM yyyy");
+    }
+    const existing = map.get(id);
+    if (existing) {
+      existing.items.push(e);
+    } else {
+      map.set(id, { label, marker, items: [e] });
+    }
+  }
+
+  return Array.from(map.entries()).map(([id, g]) => {
+    const total = g.items.reduce((sum, e) => sum + entryTotalTenths(e), 0);
+    return {
+      id,
+      label: g.label,
+      marker: g.marker,
+      count: g.items.length,
+      summary: <span className="tabular-nums">{formatTenthsHours(total)} hr</span>,
+      rows: g.items.map(entryRow),
+    };
+  });
+}
+
 function MyFlightLogPage() {
   const { organization } = useAuth();
-  const [typeFilter, setTypeFilter] = useState<string>("all");
-  const [aircraftFilter, setAircraftFilter] = useState<string>("all");
-  const [fromDate, setFromDate] = useState<string>("");
-  const [toDate, setToDate] = useState<string>("");
+  useRealtime({
+    enabled: organization?.id != null,
+    channels: ["schedule"],
+    orgId: organization?.id ?? null,
+  });
+
+  const routeSearch = Route.useSearch();
+  const navigate = Route.useNavigate();
+  const { search, setSearch, debouncedQ, facets, setFacets } = useListQueryState({
+    storageKey: "me-logbook",
+    search: routeSearch,
+    navigate: navigate as Parameters<typeof useListQueryState>[0]["navigate"],
+    facetKeys: [...FACET_KEYS],
+  });
+
+  const [groupByRaw, setGroupBy] = usePersistedState<LogGroupBy>(
+    "view:me-logbook-group",
+    "month"
+  );
+  const groupBy = asGroupBy(groupByRaw);
+  const [sort, setSort] = useState<ListTableSort | null>(null);
   const [exporting, setExporting] = useState<FlightLogCsvFormat | null>(null);
 
   const logQ = useMyFlightLog(undefined, { enabled: organization != null });
@@ -114,19 +305,83 @@ function MyFlightLogPage() {
   const summary = logQ.data?.summary;
   const byAircraft = useMemo(() => logQ.data?.byAircraft ?? [], [logQ.data?.byAircraft]);
 
-  const filteredEntries = useMemo(
-    () =>
-      filterFlightLogEntries(entries, {
-        type: typeFilter,
-        resourceId: aircraftFilter,
-        from: fromDate || undefined,
-        to: toDate || undefined,
-      }),
-    [entries, typeFilter, aircraftFilter, fromDate, toDate]
+  const selectedTypes = useMemo(() => asFacetStrings(facets.type), [facets.type]);
+  const selectedResources = useMemo(
+    () => asFacetStrings(facets.resourceId),
+    [facets.resourceId]
+  );
+
+  const facetDefs = useMemo<FacetDef[]>(
+    () => [
+      {
+        kind: "select",
+        key: "type",
+        label: "Flight type",
+        allLabel: "All types",
+        multiple: true,
+        options: TYPE_OPTIONS,
+      },
+      {
+        kind: "select",
+        key: "resourceId",
+        label: "Aircraft",
+        allLabel: "All aircraft",
+        multiple: true,
+        options: byAircraft.map((ac) => ({
+          value: String(ac.resourceId),
+          label: ac.tailNumber,
+          hint: ac.makeModel ?? undefined,
+        })),
+      },
+      {
+        kind: "dateRange",
+        key: "dateRange",
+        label: "Date",
+      },
+    ],
+    [byAircraft]
+  );
+
+  const filteredEntries = useMemo(() => {
+    const filtered = filterFlightLogEntries(entries, {
+      q: debouncedQ,
+      types: selectedTypes,
+      resourceIds: selectedResources,
+      from: facets.startDate,
+      to: facets.endDate,
+    });
+    return sortFlightLogEntries(filtered, sort);
+  }, [entries, debouncedQ, selectedTypes, selectedResources, facets.startDate, facets.endDate, sort]);
+
+  const groups = useMemo(
+    () => buildGroups(filteredEntries, groupBy),
+    [filteredEntries, groupBy]
+  );
+
+  const filteredTotalTenths = useMemo(
+    () => filteredEntries.reduce((sum, e) => sum + entryTotalTenths(e), 0),
+    [filteredEntries]
   );
 
   const hasActiveFilters =
-    typeFilter !== "all" || aircraftFilter !== "all" || Boolean(fromDate) || Boolean(toDate);
+    Boolean(debouncedQ) ||
+    selectedTypes.length > 0 ||
+    selectedResources.length > 0 ||
+    Boolean(facets.startDate) ||
+    Boolean(facets.endDate);
+
+  function resetAllFilters() {
+    setSearch("");
+    setFacets({});
+  }
+
+  function toggleAircraftPill(resourceId: number) {
+    const key = String(resourceId);
+    const next = selectedResources.includes(key)
+      ? selectedResources.filter((v) => v !== key)
+      : [...selectedResources, key];
+    setFacets({ ...facets, resourceId: next.length ? next : undefined });
+  }
 
   async function handleExport(format: FlightLogCsvFormat) {
     setExporting(format);
@@ -134,9 +389,10 @@ function MyFlightLogPage() {
       await downloadFlightLogCsv(
         format,
         {
-          from: fromDate ? new Date(`${fromDate}T00:00:00.000Z`).toISOString() : undefined,
-          to: toDate ? new Date(`${toDate}T23:59:59.999Z`).toISOString() : undefined,
-          resourceId: aircraftFilter !== "all" ? Number(aircraftFilter) : undefined,
+          from: facets.startDate,
+          to: facets.endDate,
+          resourceId:
+            selectedResources.length === 1 ? Number(selectedResources[0]) : undefined,
         },
         filteredEntries
       );
@@ -272,16 +528,12 @@ function MyFlightLogPage() {
               <Plane className="size-3.5" aria-hidden /> Hours by aircraft:
             </span>
             {byAircraft.map((ac) => {
-              const active = aircraftFilter === String(ac.resourceId);
+              const active = selectedResources.includes(String(ac.resourceId));
               return (
                 <button
                   key={ac.resourceId}
                   type="button"
-                  onClick={() =>
-                    setAircraftFilter((prev) =>
-                      prev === String(ac.resourceId) ? "all" : String(ac.resourceId)
-                    )
-                  }
+                  onClick={() => toggleAircraftPill(ac.resourceId)}
                   className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
                     active
                       ? "border-primary bg-primary/10 text-primary"
@@ -302,100 +554,20 @@ function MyFlightLogPage() {
         )}
 
         {!logQ.isPending && !logQ.isError && !isEmpty && (
-          <div className="flex flex-wrap items-end gap-3">
-            <div className="w-40">
-              <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                Flight type
-              </label>
-              <Select value={typeFilter} onValueChange={setTypeFilter}>
-                <SelectTrigger className="h-9">
-                  <SelectValue placeholder="All types" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All types</SelectItem>
-                  <SelectItem value="dual">Dual</SelectItem>
-                  <SelectItem value="solo">Solo / Rental</SelectItem>
-                  <SelectItem value="sim">Simulator</SelectItem>
-                  <SelectItem value="ground">Ground</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="w-48">
-              <label className="mb-1 block text-xs font-medium text-muted-foreground">
-                Aircraft
-              </label>
-              <Select value={aircraftFilter} onValueChange={setAircraftFilter}>
-                <SelectTrigger className="h-9">
-                  <SelectValue placeholder="All aircraft" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All aircraft</SelectItem>
-                  {byAircraft.map((ac) => (
-                    <SelectItem key={ac.resourceId} value={String(ac.resourceId)}>
-                      {ac.tailNumber}
-                      {ac.makeModel ? ` (${ac.makeModel})` : ""}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="w-40">
-              <label
-                htmlFor="logbook-from"
-                className="mb-1 block text-xs font-medium text-muted-foreground"
-              >
-                From date
-              </label>
-              <Input
-                id="logbook-from"
-                type="date"
-                value={fromDate}
-                onChange={(e) => setFromDate(e.target.value)}
-                className="h-9"
-              />
-            </div>
-
-            <div className="w-40">
-              <label
-                htmlFor="logbook-to"
-                className="mb-1 block text-xs font-medium text-muted-foreground"
-              >
-                To date
-              </label>
-              <Input
-                id="logbook-to"
-                type="date"
-                value={toDate}
-                onChange={(e) => setToDate(e.target.value)}
-                className="h-9"
-              />
-            </div>
-
-            {hasActiveFilters && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  setTypeFilter("all");
-                  setAircraftFilter("all");
-                  setFromDate("");
-                  setToDate("");
-                }}
-              >
-                Clear filters
-              </Button>
-            )}
-          </div>
+          <ListSearchBar
+            value={search}
+            onChange={setSearch}
+            placeholder="Search tail, instructor, airport, lesson, notes..."
+            aria-label="Search flight log"
+            facets={facetDefs}
+            filterValues={facets}
+            onFilterChange={setFacets}
+          />
         )}
       </TableView.Header>
 
       {logQ.isPending ? (
-        <Card className={`${emptyFillClass} overflow-hidden`}>
-          <TableSkeleton rows={8} cols={6} />
-        </Card>
+        <ListTableSkeleton columns={COLUMNS} className="min-h-0 flex-1" />
       ) : logQ.isError ? (
         <Card className={emptyFillClass}>
           <ErrorState error={logQ.error} onRetry={() => void logQ.refetch()} />
@@ -413,211 +585,58 @@ function MyFlightLogPage() {
             }
           />
         </Card>
-      ) : filteredEntries.length === 0 ? (
-        <Card className={emptyFillClass}>
-          <EmptyState
-            icon={BookOpen}
-            title="No flights match these filters"
-            body="Try widening your date range or clearing the aircraft and flight type filters."
-            action={
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => {
-                  setTypeFilter("all");
-                  setAircraftFilter("all");
-                  setFromDate("");
-                  setToDate("");
-                }}
-              >
-                Reset filters
-              </Button>
-            }
-          />
-        </Card>
       ) : (
-        <TableView.Body>
-          {/* Desktop table */}
-          <Card className="hidden overflow-hidden md:block">
-            <Table>
-              <THead>
-                <TR>
-                  <TH>Date</TH>
-                  <TH>Aircraft / Airport</TH>
-                  <TH>Type</TH>
-                  <TH>Crew</TH>
-                  <TH>Time &amp; Meters</TH>
-                  <TH>Lesson &amp; Notes</TH>
-                  <TH className="text-right">Invoice</TH>
-                </TR>
-              </THead>
-              <TBody>
-                {filteredEntries.map((entry) => {
-                  const primary = entryPrimaryTenths(entry);
-                  const meters = meterSummary(entry);
-                  return (
-                    <TR key={entry.reservationId}>
-                      <TD className="whitespace-nowrap align-top">
-                        <div className="font-medium tabular-nums">
-                          {formatDate(entry.start, "MMM d, yyyy")}
-                        </div>
-                        <div className="text-xs text-muted-foreground tabular-nums">
-                          {entry.date}
-                        </div>
-                      </TD>
-                      <TD className="align-top">
-                        <div className="font-medium">
-                          {entry.tailNumber ?? "Ground / No aircraft"}
-                        </div>
-                        <div className="text-xs text-muted-foreground">
-                          {[entry.makeModel, entry.locationIcao ?? entry.locationName]
-                            .filter(Boolean)
-                            .join(" · ") || "No location"}
-                        </div>
-                      </TD>
-                      <TD className="align-top">
-                        <Badge variant="secondary">{typeLabel(entry.type)}</Badge>
-                        {entry.roleOnFlight === "instructor" && (
-                          <div className="mt-1 text-[11px] text-muted-foreground">Instructor</div>
-                        )}
-                      </TD>
-                      <TD className="align-top text-sm">
-                        {entry.instructorName && (
-                          <div className="truncate">CFI: {entry.instructorName}</div>
-                        )}
-                        {entry.studentName && entry.roleOnFlight === "instructor" && (
-                          <div className="truncate text-xs text-muted-foreground">
-                            Student: {entry.studentName}
-                          </div>
-                        )}
-                        {!entry.instructorName && entry.roleOnFlight !== "instructor" && (
-                          <span className="text-xs text-muted-foreground">PIC / Solo</span>
-                        )}
-                      </TD>
-                      <TD className="align-top tabular-nums">
-                        <div className="font-semibold">
-                          {primary.value}
-                          {entry.flightTenths > 0 && entry.groundTenths > 0 && (
-                            <span className="ml-1.5 text-xs font-normal text-muted-foreground">
-                              + {formatTenthsHours(entry.groundTenths)} gnd
-                            </span>
-                          )}
-                        </div>
-                        {meters && (
-                          <div className="text-xs text-muted-foreground">{meters}</div>
-                        )}
-                      </TD>
-                      <TD className="max-w-xs align-top">
-                        {entry.lessonName && (
-                          <div className="mb-1 flex flex-wrap items-center gap-1.5">
-                            <span className="text-xs font-medium">{entry.lessonName}</span>
-                            {entry.lessonGrade && (
-                              <Badge variant="outline" className="px-1.5 py-0 text-[11px]">
-                                {entry.lessonGrade}
-                              </Badge>
-                            )}
-                          </div>
-                        )}
-                        {entry.notes ? (
-                          <p className="line-clamp-2 text-xs text-muted-foreground">
-                            {entry.notes}
-                          </p>
-                        ) : !entry.lessonName ? (
-                          <span className="text-xs text-muted-foreground">-</span>
-                        ) : null}
-                      </TD>
-                      <TD className="whitespace-nowrap text-right align-top">
-                        {entry.invoiceId != null ? (
-                          <Link
-                            to="/me/invoices"
-                            search={{ tab: "invoices", invoice: entry.invoiceId }}
-                            className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline tabular-nums"
-                          >
-                            <Receipt className="size-3.5" aria-hidden />
-                            {entry.invoiceTotalCents != null
-                              ? formatMoney(entry.invoiceTotalCents)
-                              : "Invoice"}
-                          </Link>
-                        ) : (
-                          <span className="text-xs text-muted-foreground">-</span>
-                        )}
-                      </TD>
-                    </TR>
-                  );
-                })}
-              </TBody>
-            </Table>
-          </Card>
-
-          {/* Mobile card list */}
-          <div className="space-y-3 md:hidden">
-            {filteredEntries.map((entry) => {
-              const primary = entryPrimaryTenths(entry);
-              const meters = meterSummary(entry);
-              return (
-                <Card key={entry.reservationId}>
-                  <CardContent className="space-y-2 p-4">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="font-semibold">
-                          {entry.tailNumber ?? "Ground session"}
-                          {entry.locationIcao ? ` · ${entry.locationIcao}` : ""}
-                        </div>
-                        <div className="text-xs text-muted-foreground">
-                          {formatDate(entry.start, "EEE, MMM d, yyyy")}
-                          {entry.makeModel ? ` · ${entry.makeModel}` : ""}
-                        </div>
-                      </div>
-                      <div className="text-right">
-                        <div className="font-semibold tabular-nums">{primary.value}</div>
-                        <Badge variant="secondary" className="mt-1">
-                          {typeLabel(entry.type)}
-                        </Badge>
-                      </div>
-                    </div>
-
-                    {meters && (
-                      <div className="text-xs text-muted-foreground tabular-nums">{meters}</div>
-                    )}
-
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                      {entry.instructorName && <span>CFI: {entry.instructorName}</span>}
-                      {entry.lessonName && (
-                        <span className="inline-flex items-center gap-1 text-foreground">
-                          {entry.lessonName}
-                          {entry.lessonGrade && (
-                            <Badge variant="outline" className="px-1.5 py-0 text-[11px]">
-                              {entry.lessonGrade}
-                            </Badge>
-                          )}
-                        </span>
-                      )}
-                    </div>
-
-                    {entry.notes && (
-                      <p className="text-xs text-muted-foreground">{entry.notes}</p>
-                    )}
-
-                    {entry.invoiceId != null && (
-                      <div className="pt-1">
-                        <Link
-                          to="/me/invoices"
-                          search={{ tab: "invoices", invoice: entry.invoiceId }}
-                          className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
-                        >
-                          <Receipt className="size-3.5" aria-hidden />
-                          {entry.invoiceTotalCents != null
-                            ? `View invoice (${formatMoney(entry.invoiceTotalCents)})`
-                            : "View invoice"}
-                        </Link>
-                      </div>
-                    )}
-                  </CardContent>
-                </Card>
-              );
-            })}
-          </div>
-        </TableView.Body>
+        <ListTable
+          label="Flight log"
+          columns={COLUMNS}
+          groups={groups}
+          titleHeader="Date"
+          titleSortable
+          showHeader
+          sort={sort}
+          onSortChange={setSort}
+          narrowAt={680}
+          fill
+          className="min-h-0 flex-1"
+          toolbar={
+            <div className="flex w-full items-center justify-between gap-2">
+              <GroupByMenu
+                value={groupBy}
+                options={GROUP_BY_OPTIONS}
+                onChange={setGroupBy}
+              />
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {filteredEntries.length} {filteredEntries.length === 1 ? "flight" : "flights"}
+              </span>
+            </div>
+          }
+          footer={
+            filteredEntries.length > 0
+              ? {
+                  label: hasActiveFilters
+                    ? `Filtered total (${filteredEntries.length} ${filteredEntries.length === 1 ? "flight" : "flights"})`
+                    : `Total (${filteredEntries.length} ${filteredEntries.length === 1 ? "flight" : "flights"})`,
+                  value: (
+                    <span className="tabular-nums font-medium">
+                      {formatTenthsHours(filteredTotalTenths)} hr
+                    </span>
+                  ),
+                }
+              : undefined
+          }
+          empty={
+            <EmptyState
+              icon={BookOpen}
+              title="No flights match these filters"
+              body="Try widening your search or clearing the active filters."
+              action={
+                <Button type="button" variant="outline" onClick={resetAllFilters}>
+                  Reset filters
+                </Button>
+              }
+            />
+          }
+        />
       )}
     </TableView>
   );

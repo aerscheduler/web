@@ -3,6 +3,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { addDays, endOfDay, endOfWeek, startOfDay, startOfWeek } from "date-fns";
 import { CalendarClock, CalendarPlus, UserRound } from "lucide-react";
 import { useAuth } from "@/lib/auth";
+import { useRealtime } from "@/lib/realtime";
 import { bookActionLabel, bookingNouns } from "@/lib/permissions";
 import { useLocations, useResources, useUserReservations } from "@/features/queries";
 import { PageHeader } from "@/components/page-header";
@@ -93,6 +94,11 @@ function rangeBounds(range: Range, now: Date): [string, string] {
 
 function MySchedulePage() {
   const { organization, userId, roles } = useAuth();
+  useRealtime({
+    enabled: organization?.id != null,
+    channels: ["schedule"],
+    orgId: organization?.id ?? null,
+  });
   const bookLabel = bookActionLabel(roles);
   // A technician's calendar holds maintenance, not flights.
   const bookings = bookingNouns(roles);

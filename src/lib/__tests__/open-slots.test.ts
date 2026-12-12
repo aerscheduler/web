@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildQuickBookPayload,
+  filterOpenSlotsByQuery,
   formatDurationLabel,
   formatEstimatedCost,
   formatSlotTimeRange,
@@ -148,5 +149,26 @@ describe("open-slots web helpers", () => {
       students: [{ id: 42 }],
       instructors: [{ id: 7 }],
     });
+  });
+
+  it("filters open slots by free-text search across aircraft, instructor, airport, and day", () => {
+    const now = new Date("2026-12-15T12:00:00.000Z");
+    const slots: OpenFlightSlot[] = [
+      sampleDualSlot,
+      {
+        ...sampleDualSlot,
+        start: "2026-12-16T16:00:00.000Z",
+        end: "2026-12-16T18:00:00.000Z",
+        tailNumber: "N182RG",
+        makeModel: "Cessna 182",
+        instructorName: "Alex CFI",
+        locationName: "KBJC",
+      },
+    ];
+    expect(filterOpenSlotsByQuery(slots, "n182", now)).toHaveLength(1);
+    expect(filterOpenSlotsByQuery(slots, "jane", now)).toHaveLength(1);
+    expect(filterOpenSlotsByQuery(slots, "tomorrow", now)).toHaveLength(1);
+    expect(filterOpenSlotsByQuery(slots, "kbjc", now)).toHaveLength(1);
+    expect(filterOpenSlotsByQuery(slots, "   ", now)).toHaveLength(2);
   });
 });

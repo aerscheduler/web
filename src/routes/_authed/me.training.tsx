@@ -22,6 +22,7 @@ import {
   standingFraction,
 } from "@/lib/training";
 import { useAuth } from "@/lib/auth";
+import { useRealtime } from "@/lib/realtime";
 import { MY_TRAINING_RAIL } from "@/lib/my-training-sections";
 import { PageHeader } from "@/components/page-header";
 import { TableView } from "@/components/table-view";
@@ -69,7 +70,12 @@ export const Route = createFileRoute("/_authed/me/training")({
 function MyTrainingPage() {
   const navigate = Route.useNavigate();
   const { tab } = Route.useSearch();
-  const { orgUserId, roles } = useAuth();
+  const { organization, orgUserId, roles } = useAuth();
+  useRealtime({
+    enabled: organization?.id != null,
+    channels: ["schedule"],
+    orgId: organization?.id ?? null,
+  });
   // Someone who runs training here (an owner, admin or instructor) and lands on their
   // OWN record, empty because they are not a student, is almost always looking for where
   // training is set up. A new owner on 2026-10-19 found only "you're not on a course"

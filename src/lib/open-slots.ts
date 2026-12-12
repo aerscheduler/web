@@ -166,6 +166,34 @@ export function formatDurationLabel(minutes: number): string {
   return Number.isInteger(hours) ? `${hours} hr` : `${hours.toFixed(1)} hr`;
 }
 
+/** Pure client-side search across open slots (tail, model, instructor, airport, day, time). */
+export function filterOpenSlotsByQuery(
+  slots: OpenFlightSlot[],
+  q: string | undefined,
+  now: Date = new Date()
+): OpenFlightSlot[] {
+  const needle = q?.trim().toLowerCase() ?? "";
+  if (!needle) return slots;
+  return slots.filter((slot) => {
+    const zone = slot.timeZone || DEVICE_TIME_ZONE || "UTC";
+    const dayLabel = formatDayGroupLabel(new Date(slot.start), zone, now);
+    const timeRange = formatSlotTimeRange(slot);
+    const haystack = [
+      slot.tailNumber,
+      slot.makeModel,
+      slot.instructorName,
+      slot.locationName,
+      slot.type,
+      dayLabel,
+      timeRange,
+    ]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+    return haystack.includes(needle);
+  });
+}
+
 /**
  * Builds the exact `POST /reservations` payload expected by ReservationService.create.
  * Renters without a student/instructor role book "solo" open slots as "rental".
@@ -257,7 +285,7 @@ export function useMyOpenSlots(
   options?: { enabled?: boolean }
 ) {
   return useQuery({
-    queryKey: ["me", "open-slots", query],
+    queryKey: ["open-slots", "me", query],
     queryFn: () =>
       api<OpenSlotsResponse>("/me/open-slots", {
         query: {
@@ -315,7 +343,7 @@ export function useQuickBookOpenSlot() {
     },
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["reservations"] });
-      void qc.invalidateQueries({ queryKey: ["me", "open-slots"] });
+      void qc.invalidateQueries({ queryKey: ["open-slots"] });
       void qc.invalidateQueries({ queryKey: ["availability"] });
       void qc.invalidateQueries({ queryKey: ["booking-requests"] });
     },

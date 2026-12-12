@@ -70,10 +70,18 @@ export interface FlightLogQueryParams {
 }
 
 export interface FlightLogClientFilters {
+  q?: string;
   type?: string;
+  types?: string[];
   resourceId?: string;
+  resourceIds?: string[];
   from?: string;
   to?: string;
+}
+
+export interface FlightLogSort {
+  id: string;
+  desc: boolean;
 }
 
 /** Format integer tenths of an hour into a fixed 1-decimal string (14 -> "1.4"). */
@@ -86,32 +94,124 @@ export function formatTenthsHours(tenths: number | null | undefined): string {
   return `${sign}${whole}.${frac}`;
 }
 
-/** Pure client-side filter for flight log entries. */
+function matchesFlightType(entryType: string, filterType: string): boolean {
+  if (filterType === "dual") {
+    return entryType === "dual" || entryType === "instructor";
+  }
+  if (filterType === "solo") {
+    return entryType === "solo" || entryType === "rental" || entryType === "shared";
+  }
+  return entryType === filterType;
+}
+
+function normalizeDateKey(isoOrYmd: string | undefined): string | undefined {
+  if (!isoOrYmd) return undefined;
+  return isoOrYmd.length >= 10 ? isoOrYmd.slice(0, 10) : isoOrYmd;
+}
+
+/** Primary logged tenths for display and sorting (flight -> sim -> ground). */
+export function entryTotalTenths(entry: FlightLogEntry): number {
+  if (entry.flightTenths > 0) return entry.flightTenths;
+  if (entry.simTenths > 0) return entry.simTenths;
+  if (entry.groundTenths > 0) return entry.groundTenths;
+  return 0;
+}
+
+/** Pure client-side search & filter for flight log entries. */
 export function filterFlightLogEntries(
   entries: FlightLogEntry[],
   filters: FlightLogClientFilters
 ): FlightLogEntry[] {
+  const needle = filters.q?.trim().toLowerCase() ?? "";
+  const typeList =
+    filters.types && filters.types.length > 0
+      ? filters.types
+      : filters.type && filters.type !== "all"
+        ? [filters.type]
+        : [];
+  const resourceList =
+    filters.resourceIds && filters.resourceIds.length > 0
+      ? filters.resourceIds
+      : filters.resourceId && filters.resourceId !== "all"
+        ? [filters.resourceId]
+        : [];
+  const fromKey = normalizeDateKey(filters.from);
+  const toKey = normalizeDateKey(filters.to);
+
   return entries.filter((entry) => {
-    if (filters.type && filters.type !== "all") {
-      if (filters.type === "dual") {
-        if (entry.type !== "dual" && entry.type !== "instructor") return false;
-      } else if (filters.type === "solo") {
-        if (entry.type !== "solo" && entry.type !== "rental" && entry.type !== "shared") {
-          return false;
-        }
-      } else if (entry.type !== filters.type) {
-        return false;
-      }
+    if (typeList.length > 0 && !typeList.some((t) => matchesFlightType(entry.type, t))) {
+      return false;
     }
 
-    if (filters.resourceId && filters.resourceId !== "all") {
-      if (String(entry.resourceId ?? "") !== filters.resourceId) return false;
+    if (resourceList.length > 0 && !resourceList.includes(String(entry.resourceId ?? ""))) {
+      return false;
     }
 
-    if (filters.from && entry.date < filters.from) return false;
-    if (filters.to && entry.date > filters.to) return false;
+    if (fromKey && entry.date < fromKey) return false;
+    if (toKey && entry.date > toKey) return false;
+
+    if (needle) {
+      const haystack = [
+        entry.tailNumber,
+        entry.makeModel,
+        entry.locationIcao,
+        entry.locationName,
+        entry.instructorName,
+        entry.studentName,
+        entry.lessonName,
+        entry.lessonGrade,
+        entry.notes,
+        entry.type,
+        entry.date,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      if (!haystack.includes(needle)) return false;
+    }
 
     return true;
+  });
+}
+
+/** Pure client-side sort matching ListTableSort headers. */
+export function sortFlightLogEntries(
+  entries: FlightLogEntry[],
+  sort: FlightLogSort | null
+): FlightLogEntry[] {
+  const byNewest = (a: FlightLogEntry, b: FlightLogEntry) => b.start.localeCompare(a.start);
+  if (!sort) return [...entries].sort(byNewest);
+
+  const keyFor = (e: FlightLogEntry): string | number | null => {
+    switch (sort.id) {
+      case "title":
+      case "date":
+        return e.start;
+      case "aircraft":
+        return e.tailNumber?.toLowerCase() ?? null;
+      case "crew":
+        return (e.instructorName ?? e.studentName)?.toLowerCase() ?? null;
+      case "hours":
+        return entryTotalTenths(e);
+      case "invoice":
+        return e.invoiceTotalCents ?? null;
+      default:
+        return e.start;
+    }
+  };
+
+  return [...entries].sort((a, b) => {
+    const x = keyFor(a);
+    const y = keyFor(b);
+    if (x == null || y == null) {
+      return x == null && y == null ? byNewest(a, b) : x == null ? 1 : -1;
+    }
+    const cmp =
+      typeof x === "number" && typeof y === "number"
+        ? x - y
+        : String(x).localeCompare(String(y));
+    if (cmp === 0) return byNewest(a, b);
+    return sort.desc ? -cmp : cmp;
   });
 }
 
@@ -356,7 +456,7 @@ function triggerCsvDownload(filename: string, csvText: string): void {
 /** React Query hook for GET /me/flight-log. */
 export function useMyFlightLog(params?: FlightLogQueryParams, opts?: { enabled?: boolean }) {
   return useQuery({
-    queryKey: ["me", "flight-log", params?.from ?? "", params?.to ?? "", params?.resourceId ?? ""],
+    queryKey: ["flight-log", "me", params?.from ?? "", params?.to ?? "", params?.resourceId ?? ""],
     enabled: opts?.enabled ?? true,
     queryFn: () =>
       api<MyFlightLogResponse>("/me/flight-log", {

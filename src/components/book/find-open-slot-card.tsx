@@ -8,7 +8,6 @@ import {
   Loader2,
   MapPin,
   Plane,
-  RefreshCw,
   Sparkles,
   UserCheck,
 } from "lucide-react";
@@ -19,6 +18,7 @@ import { useAuth } from "@/lib/auth";
 import { selfBookableTypes } from "@/lib/permissions";
 import { useMyBookingApprovalPolicy } from "@/features/booking-requests";
 import {
+  filterOpenSlotsByQuery,
   formatDurationLabel,
   formatEstimatedCost,
   formatSlotTimeRange,
@@ -29,23 +29,27 @@ import {
   type OpenSlotDuration,
   type OpenSlotType,
 } from "@/lib/open-slots";
-import { cn } from "@/lib/utils";
+import {
+  ListSearchBar,
+  type FacetDef,
+  type ListFilterValues,
+} from "@/components/list-filters";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 
-const DURATION_OPTIONS: { value: OpenSlotDuration; label: string }[] = [
-  { value: 60, label: "1 hr" },
-  { value: 90, label: "1.5 hr" },
-  { value: 120, label: "2 hr" },
-  { value: 180, label: "3 hr" },
+// First option in each required facet is the default (ListSearchBar shows no chip while default).
+const DURATION_OPTIONS: { value: string; minutes: OpenSlotDuration; label: string }[] = [
+  { value: "120", minutes: 120, label: "2 hr" },
+  { value: "60", minutes: 60, label: "1 hr" },
+  { value: "90", minutes: 90, label: "1.5 hr" },
+  { value: "180", minutes: 180, label: "3 hr" },
+];
+
+const WINDOW_OPTIONS: { value: string; days: number; label: string }[] = [
+  { value: "7", days: 7, label: "Next 7 days" },
+  { value: "3", days: 3, label: "Next 3 days" },
+  { value: "14", days: 14, label: "Next 14 days" },
 ];
 
 const ALL_TYPE_OPTIONS: { value: OpenSlotType; label: string }[] = [
@@ -80,8 +84,15 @@ export function FindOpenSlotCard({
     if (isRenterOnly) {
       return [{ value: "solo" as OpenSlotType, label: "Rental" }];
     }
-    return ALL_TYPE_OPTIONS.filter((opt) => bookable.includes(opt.value));
-  }, [bookable, isRenterOnly]);
+    const base = ALL_TYPE_OPTIONS.filter((opt) => bookable.includes(opt.value));
+    if (defaultType && base.some((t) => t.value === defaultType)) {
+      return [
+        ...base.filter((t) => t.value === defaultType),
+        ...base.filter((t) => t.value !== defaultType),
+      ];
+    }
+    return base;
+  }, [bookable, isRenterOnly, defaultType]);
 
   const initialType: OpenSlotType = React.useMemo(() => {
     if (defaultType && availableTypes.some((t) => t.value === defaultType)) {
@@ -92,20 +103,54 @@ export function FindOpenSlotCard({
     return availableTypes[0]?.value ?? "solo";
   }, [defaultType, availableTypes, isRenterOnly]);
 
-  const [type, setType] = React.useState<OpenSlotType>(initialType);
-  const [durationMinutes, setDurationMinutes] = React.useState<OpenSlotDuration>(120);
-  const [days, setDays] = React.useState<number>(7);
-  const [instructorFilter, setInstructorFilter] = React.useState<string>("all");
-  const [resourceFilter, setResourceFilter] = React.useState<string>("all");
+  const [search, setSearch] = React.useState("");
+  const [filterValues, setFilterValues] = React.useState<ListFilterValues>(() => ({
+    type: initialType,
+    durationMinutes: "120",
+    days: "7",
+  }));
   const [bookingKey, setBookingKey] = React.useState<string | null>(null);
   const [bookedKey, setBookedKey] = React.useState<string | null>(null);
   const [conflictError, setConflictError] = React.useState<string | null>(null);
 
-  React.useEffect(() => {
-    if (!availableTypes.some((t) => t.value === type) && availableTypes[0]) {
-      setType(availableTypes[0].value);
-    }
-  }, [availableTypes, type]);
+  const rawType = typeof filterValues.type === "string" ? (filterValues.type as OpenSlotType) : initialType;
+  const type: OpenSlotType = availableTypes.some((t) => t.value === rawType)
+    ? rawType
+    : (availableTypes[0]?.value ?? initialType);
+  const durationMinutes: OpenSlotDuration =
+    DURATION_OPTIONS.find((d) => d.value === String(filterValues.durationMinutes))?.minutes ?? 120;
+  const days: number =
+    WINDOW_OPTIONS.find((w) => w.value === String(filterValues.days))?.days ?? 7;
+  const instructorFilter =
+    typeof filterValues.instructorOrgUserId === "string" && filterValues.instructorOrgUserId
+      ? filterValues.instructorOrgUserId
+      : undefined;
+  const resourceFilter =
+    typeof filterValues.resourceId === "string" && filterValues.resourceId
+      ? filterValues.resourceId
+      : undefined;
+
+  const handleFilterChange = React.useCallback(
+    (next: ListFilterValues) => {
+      const nextType =
+        typeof next.type === "string" && availableTypes.some((t) => t.value === next.type)
+          ? (next.type as OpenSlotType)
+          : initialType;
+      const cleaned: ListFilterValues = {
+        ...next,
+        type: nextType,
+        durationMinutes: next.durationMinutes ?? "120",
+        days: next.days ?? "7",
+      };
+      if (nextType !== type) {
+        cleaned.resourceId = undefined;
+        if (nextType === "solo") cleaned.instructorOrgUserId = undefined;
+      }
+      setFilterValues(cleaned);
+      setConflictError(null);
+    },
+    [availableTypes, initialType, type]
+  );
 
   const canUseFinder = Boolean(organization && orgUserId != null && availableTypes.length > 0);
   const approvalPolicyQ = useMyBookingApprovalPolicy(canUseFinder);
@@ -116,10 +161,8 @@ export function FindOpenSlotCard({
       type: compact ? defaultType : type,
       durationMinutes,
       days,
-      ...(instructorFilter !== "all"
-        ? { instructorOrgUserId: Number(instructorFilter) }
-        : {}),
-      ...(resourceFilter !== "all" ? { resourceId: Number(resourceFilter) } : {}),
+      ...(instructorFilter ? { instructorOrgUserId: Number(instructorFilter) } : {}),
+      ...(resourceFilter ? { resourceId: Number(resourceFilter) } : {}),
     }),
     [compact, defaultType, type, durationMinutes, days, instructorFilter, resourceFilter]
   );
@@ -127,19 +170,67 @@ export function FindOpenSlotCard({
   const openSlotsQ = useMyOpenSlots(queryParams, { enabled: canUseFinder });
   const quickBook = useQuickBookOpenSlot();
 
+  const meta = openSlotsQ.data?.meta;
+
+  const facetDefs = React.useMemo<FacetDef[]>(() => {
+    const list: FacetDef[] = [];
+    if (availableTypes.length > 1) {
+      list.push({
+        kind: "select",
+        key: "type",
+        label: "Flight type",
+        required: true,
+        options: availableTypes.map((opt) => ({ value: opt.value, label: opt.label })),
+      });
+    }
+    list.push({
+      kind: "select",
+      key: "durationMinutes",
+      label: "Duration",
+      required: true,
+      options: DURATION_OPTIONS.map((opt) => ({ value: opt.value, label: opt.label })),
+    });
+    if (type !== "solo" && (meta?.assignedInstructors.length ?? 0) > 0) {
+      list.push({
+        kind: "select",
+        key: "instructorOrgUserId",
+        label: "Instructor",
+        allLabel: "All instructors",
+        options: (meta?.assignedInstructors ?? []).map((inst) => ({
+          value: String(inst.orgUserId),
+          label: inst.name,
+        })),
+      });
+    }
+    if (type !== "ground" && (meta?.approvedAircraft.length ?? 0) > 0) {
+      list.push({
+        kind: "select",
+        key: "resourceId",
+        label: type === "sim" ? "Simulator" : "Aircraft",
+        allLabel: type === "sim" ? "All simulators" : "All aircraft",
+        options: (meta?.approvedAircraft ?? []).map((ac) => ({
+          value: String(ac.resourceId),
+          label: ac.tailNumber,
+          hint: ac.makeModel ?? undefined,
+        })),
+      });
+    }
+    list.push({
+      kind: "select",
+      key: "days",
+      label: "Window",
+      required: true,
+      options: WINDOW_OPTIONS.map((opt) => ({ value: opt.value, label: opt.label })),
+    });
+    return list;
+  }, [availableTypes, type, meta?.assignedInstructors, meta?.approvedAircraft]);
+
   if (!canUseFinder) return null;
 
   const slots = openSlotsQ.data?.slots ?? [];
-  const meta = openSlotsQ.data?.meta;
-  const visibleSlots = compact ? slots.slice(0, 3) : slots;
-  const grouped = groupOpenSlotsByDay(visibleSlots);
-
-  const handleTypeChange = (next: OpenSlotType) => {
-    setType(next);
-    setResourceFilter("all");
-    if (next === "solo") setInstructorFilter("all");
-    setConflictError(null);
-  };
+  const filteredSlots = compact ? slots.slice(0, 3) : filterOpenSlotsByQuery(slots, search);
+  const grouped = groupOpenSlotsByDay(filteredSlots);
+  const activeTypeLabel = availableTypes.find((t) => t.value === type)?.label ?? type;
 
   const handleBook = async (slot: OpenFlightSlot) => {
     if (orgUserId == null) return;
@@ -164,7 +255,7 @@ export function FindOpenSlotCard({
       const msg =
         err instanceof ApiError
           ? err.message
-          : "That slot is no longer available. Refreshing open times.";
+          : "That slot is no longer available. Updating open times.";
       setConflictError(msg);
       toast.error(msg);
       void openSlotsQ.refetch();
@@ -213,13 +304,13 @@ export function FindOpenSlotCard({
                 Retry
               </Button>
             </div>
-          ) : visibleSlots.length === 0 ? (
+          ) : filteredSlots.length === 0 ? (
             <div className="rounded-md bg-muted/40 px-3 py-3 text-sm text-muted-foreground">
               {meta?.emptyReason ?? "No open flight slots found in the next 7 days."}
             </div>
           ) : (
             <div className="divide-y rounded-md border">
-              {visibleSlots.map((slot) => {
+              {filteredSlots.map((slot) => {
                 const key = slotKey(slot);
                 const cost = formatEstimatedCost(
                   slot.estimatedCostCents,
@@ -301,123 +392,30 @@ export function FindOpenSlotCard({
             <CalendarClock className="size-4 text-primary" />
             Find next open flight
           </CardTitle>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => void openSlotsQ.refetch()}
-            disabled={openSlotsQ.isFetching}
-          >
-            <RefreshCw
-              className={cn("mr-1.5 size-3.5", openSlotsQ.isFetching && "animate-spin")}
-            />
-            Refresh
-          </Button>
+          <span className="text-xs text-muted-foreground tabular-nums">
+            {activeTypeLabel} · {formatDurationLabel(durationMinutes)} · Next {days} days
+          </span>
         </div>
         <p className="text-sm text-muted-foreground">
-          Shows times when you, your instructor, and your checked-out aircraft are all free.
+          Shows times when you, your instructor, and your checked-out aircraft are all free. Updates live.
         </p>
       </CardHeader>
 
       <CardContent className="space-y-4">
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex flex-wrap items-center gap-2">
-            <div
-              className="inline-flex rounded-lg border bg-muted/40 p-0.5"
-              role="group"
-              aria-label="Flight type"
-            >
-              {availableTypes.map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => handleTypeChange(opt.value)}
-                  className={cn(
-                    "rounded-md px-3 py-1.5 text-xs font-medium transition-colors",
-                    type === opt.value
-                      ? "bg-background text-foreground shadow-sm"
-                      : "text-muted-foreground hover:text-foreground"
-                  )}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-
-            <div
-              className="inline-flex rounded-lg border bg-muted/40 p-0.5"
-              role="group"
-              aria-label="Duration"
-            >
-              {DURATION_OPTIONS.map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => {
-                    setDurationMinutes(opt.value);
-                    setConflictError(null);
-                  }}
-                  className={cn(
-                    "rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors",
-                    durationMinutes === opt.value
-                      ? "bg-background text-foreground shadow-sm"
-                      : "text-muted-foreground hover:text-foreground"
-                  )}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {type !== "solo" && (meta?.assignedInstructors.length ?? 0) > 0 ? (
-              <Select value={instructorFilter} onValueChange={setInstructorFilter}>
-                <SelectTrigger className="h-8 w-[170px] text-xs" aria-label="Instructor filter">
-                  <SelectValue placeholder="All instructors" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All instructors</SelectItem>
-                  {meta?.assignedInstructors.map((inst) => (
-                    <SelectItem key={inst.orgUserId} value={String(inst.orgUserId)}>
-                      {inst.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            ) : null}
-
-            {type !== "ground" && (meta?.approvedAircraft.length ?? 0) > 0 ? (
-              <Select value={resourceFilter} onValueChange={setResourceFilter}>
-                <SelectTrigger className="h-8 w-[170px] text-xs" aria-label="Aircraft filter">
-                  <SelectValue
-                    placeholder={type === "sim" ? "All simulators" : "All aircraft"}
-                  />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">
-                    {type === "sim" ? "All simulators" : "All aircraft"}
-                  </SelectItem>
-                  {meta?.approvedAircraft.map((ac) => (
-                    <SelectItem key={ac.resourceId} value={String(ac.resourceId)}>
-                      {ac.tailNumber}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            ) : null}
-
-            <Select value={String(days)} onValueChange={(val) => setDays(Number(val))}>
-              <SelectTrigger className="h-8 w-[120px] text-xs" aria-label="Search window">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="3">Next 3 days</SelectItem>
-                <SelectItem value="7">Next 7 days</SelectItem>
-                <SelectItem value="14">Next 14 days</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-        </div>
+        <ListSearchBar
+          value={search}
+          onChange={setSearch}
+          placeholder="Search aircraft, instructor, airport, or day..."
+          aria-label="Search open flight slots"
+          facets={facetDefs}
+          filterValues={{
+            ...filterValues,
+            type,
+            durationMinutes: String(durationMinutes),
+            days: String(days),
+          }}
+          onFilterChange={handleFilterChange}
+        />
 
         {conflictError ? (
           <div
@@ -449,8 +447,10 @@ export function FindOpenSlotCard({
           <div className="rounded-lg border border-dashed bg-muted/20 px-4 py-8 text-center">
             <p className="text-sm font-medium">No matching open slots</p>
             <p className="mt-1 text-sm text-muted-foreground">
-              {meta?.emptyReason ??
-                `No open ${type} slots of ${formatDurationLabel(durationMinutes)} found in the next ${days} days.`}
+              {search.trim()
+                ? `No open slots match "${search.trim()}". Try clearing your search.`
+                : (meta?.emptyReason ??
+                  `No open ${type} slots of ${formatDurationLabel(durationMinutes)} found in the next ${days} days.`)}
             </p>
           </div>
         ) : (

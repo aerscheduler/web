@@ -2,6 +2,7 @@ import { Link, createFileRoute } from "@tanstack/react-router";
 import { Building2, CalendarPlus, PlaneTakeoff } from "lucide-react";
 
 import { useAuth } from "@/lib/auth";
+import { useRealtime } from "@/lib/realtime";
 import type { ReservationType } from "@/types/api";
 import { isAdmin, isStaff, isTechnician, selfBookableTypes } from "@/lib/permissions";
 import { usePlanes, useRooms, useSimulators } from "@/features/queries";
@@ -28,6 +29,11 @@ const TYPE_FOR_KIND: Record<string, ReservationType> = { flight: "dual", ground:
 
 function Book() {
   const { organization, roles, orgUserId, userId } = useAuth();
+  useRealtime({
+    enabled: organization?.id != null,
+    channels: ["schedule"],
+    orgId: organization?.id ?? null,
+  });
   const { lesson, kind } = Route.useSearch();
   const lessonDraft = lesson ? { name: lesson, type: kind ? TYPE_FOR_KIND[kind] : undefined } : undefined;
   const planes = usePlanes();

@@ -18,6 +18,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
+import { useRealtime } from "@/lib/realtime";
 import { bookActionLabel, bookingNouns } from "@/lib/permissions";
 import {
   useAnnouncements,
@@ -70,6 +71,11 @@ const MAX_UPCOMING = 6;
 
 function MyDayPage() {
   const { user, organization, userId, orgUserId, roles } = useAuth();
+  useRealtime({
+    enabled: organization?.id != null,
+    channels: ["schedule"],
+    orgId: organization?.id ?? null,
+  });
   const [addFundsOpen, setAddFundsOpen] = React.useState(false);
   const [squawkOpen, setSquawkOpen] = React.useState(false);
   const [workOrderOpen, setWorkOrderOpen] = React.useState(false);

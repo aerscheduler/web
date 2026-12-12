@@ -1,5 +1,6 @@
 import {
   Bell,
+  BookOpen,
   CalendarDays,
   CalendarPlus,
   CalendarRange,
@@ -162,8 +163,18 @@ export function youNav(
     // Only roles that can actually be seated on a booking, a pure dispatcher
     // books from the board, not here.
     ...(canSelfBook(R)
-      ? [{ to: "/me/book", label: "Book", icon: CalendarPlus, keywords: ["book a flight", "new booking", "reserve"] }]
+      ? [{ to: "/me/book", label: "Book", icon: CalendarPlus, keywords: ["book a flight", "new booking", "reserve", "open slots"] }]
       : []),
+    ...(shopOnly
+      ? []
+      : [
+          {
+            to: "/me/logbook",
+            label: "Flight log",
+            icon: BookOpen,
+            keywords: ["my hours", "logbook", "foreflight", "myflightbook", "hobbs", "export", "total time"],
+          },
+        ]),
     ...(shopOnly && !opts?.hasBills ? [] : [invoices]),
     // Only for people who can actually be on a syllabus. A dispatcher or technician
     // has no training record, and an empty page in their personal nav reads as broken.

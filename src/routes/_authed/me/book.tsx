@@ -10,6 +10,7 @@ import { EmptyState, ErrorState } from "@/components/states";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { BookingForm } from "@/components/book/booking-form";
+import { FindOpenSlotCard } from "@/components/book/find-open-slot-card";
 import { OpenSlotsCard } from "@/components/slot-offers/open-slots-card";
 
 type BookSearch = { lesson?: string; kind?: string };
@@ -153,6 +154,7 @@ function Book() {
       ) : (
         <div className="space-y-5">
           <OpenSlotsCard />
+          {!maintenanceOnly && <FindOpenSlotCard />}
           <BookingForm orgUserId={orgUserId} userId={userId} lesson={lessonDraft} />
         </div>
       )}

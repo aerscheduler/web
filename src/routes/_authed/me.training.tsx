@@ -28,6 +28,7 @@ import { TableView } from "@/components/table-view";
 import { RAIL_ROW, SectionRail } from "@/components/section-rail";
 import { EmptyState, ErrorState } from "@/components/states";
 import { EndorsementsCard } from "@/components/training/endorsements-card";
+import { FaaGoalTrackerCard } from "@/components/training/faa-goal-tracker-card";
 import { ToCountersign } from "@/components/training/to-countersign";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -122,12 +123,12 @@ function MyTrainingPage() {
                 docs="what-a-course-is"
               />
             ) : rows.length === 0 ? (
-              <EmptyState
-                graphic="my-training"
-                title="You're not on a course"
-                body="When your organization enrolls you on a syllabus, your lessons and hours appear here."
-                docs="my-training"
-              />
+              <div className="space-y-4">
+                <FaaGoalTrackerCard />
+                <Card className="p-4 text-sm text-muted-foreground">
+                  Not enrolled in a school syllabus yet. When your organization enrolls you in a course, your structured lessons and instructor sign-offs will appear here alongside your Part 61 tracker.
+                </Card>
+              </div>
             ) : (
               rows.map((e) => <EnrollmentCard key={e.id} enrollmentId={e.id} />)
             )

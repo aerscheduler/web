@@ -35,6 +35,7 @@ vi.mock("./close-out-section", () => ({
   ),
 }));
 vi.mock("./reservation-audit", () => ({ ReservationAudit: () => null }));
+vi.mock("./flight-companion-card", () => ({ FlightCompanionCard: () => null }));
 vi.mock("@/components/slot-offers/reservation-standby", () => ({
   ReservationStandby: () => null,
 }));

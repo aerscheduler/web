@@ -43,6 +43,8 @@ import { ReservationDetailSheet } from "@/components/schedule/reservation-detail
 import { CancelReservationDialog } from "@/components/schedule/cancel-reservation-dialog";
 import { ReservationForm } from "@/components/schedule/reservation-form";
 import { InstructionPartnersCard } from "@/components/me/instruction-partners-card";
+import { MyHoursCard } from "@/components/me/my-hours-card";
+import { FindOpenSlotCard } from "@/components/book/find-open-slot-card";
 import { useReservationDetail } from "@/components/schedule/use-reservation-detail";
 import { AddFundsDialog } from "@/components/me-money/add-funds-dialog";
 import { MemberOwnerSections, OutsideOwnerHome, OwnerActions } from "@/components/owner/owner-home";
@@ -492,6 +494,9 @@ function MyDayPage() {
           <div className="mt-5 grid gap-4 lg:grid-cols-[1.6fr_1fr]">
             {scheduleCard}
             {quickActions}
+
+            <FindOpenSlotCard compact />
+            <MyHoursCard />
 
             {/* Renders nothing unless you instruct or study. */}
             <InstructionPartnersCard />

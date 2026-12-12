@@ -7,6 +7,7 @@ import { useAuth } from "@/lib/auth";
 import { guardRoute } from "@/lib/permissions";
 import { resourceLabel, type Reservation } from "@/types/api";
 import { CloseOutSection } from "@/components/schedule/close-out-section";
+import { FlightCompanionCard } from "@/components/schedule/flight-companion-card";
 import { LessonSection } from "@/components/schedule/lesson-section";
 import { ReservationAudit } from "@/components/schedule/reservation-audit";
 import { ReservationForm } from "@/components/schedule/reservation-form";
@@ -250,6 +251,11 @@ function ReservationBody({ reservation: r }: { reservation: Reservation }) {
               <Card className={cn("p-4", "[&>[data-slot=separator]:first-child]:hidden", "empty:hidden")}>
                 <LessonSection reservation={r} />
               </Card>
+            )}
+
+            {/* Pre-flight readiness (squawks, POH/W&B, lesson prep, estimate) or post-flight debrief. */}
+            {!r.cancelledAt && r.type !== "maintenance" && (
+              <FlightCompanionCard reservationId={r.id} variant="page" />
             )}
 
             {/* Messages (2026-10-16): talk about this booking with the people on it. */}

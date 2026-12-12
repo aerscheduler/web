@@ -48,6 +48,7 @@ import { Route as AuthedMeBookRouteImport } from './routes/_authed/me/book'
 import { Route as AuthedMeCurrenciesRouteImport } from './routes/_authed/me/currencies'
 import { Route as AuthedMeDocumentsRouteImport } from './routes/_authed/me/documents'
 import { Route as AuthedMeInvoicesRouteImport } from './routes/_authed/me/invoices'
+import { Route as AuthedMeLogbookRouteImport } from './routes/_authed/me/logbook'
 import { Route as AuthedMeNotificationsRouteImport } from './routes/_authed/me/notifications'
 import { Route as AuthedMePaymentMethodsRouteImport } from './routes/_authed/me/payment-methods'
 import { Route as AuthedMeProfileRouteImport } from './routes/_authed/me/profile'
@@ -273,6 +274,11 @@ const AuthedMeInvoicesRoute = AuthedMeInvoicesRouteImport.update({
   path: '/me/invoices',
   getParentRoute: () => AuthedRoute,
 } as any)
+const AuthedMeLogbookRoute = AuthedMeLogbookRouteImport.update({
+  id: '/me/logbook',
+  path: '/me/logbook',
+  getParentRoute: () => AuthedRoute,
+} as any)
 const AuthedMeNotificationsRoute = AuthedMeNotificationsRouteImport.update({
   id: '/me/notifications',
   path: '/me/notifications',
@@ -455,6 +461,7 @@ export interface FileRoutesByFullPath {
   '/me/currencies': typeof AuthedMeCurrenciesRoute
   '/me/documents': typeof AuthedMeDocumentsRoute
   '/me/invoices': typeof AuthedMeInvoicesRoute
+  '/me/logbook': typeof AuthedMeLogbookRoute
   '/me/notifications': typeof AuthedMeNotificationsRoute
   '/me/payment-methods': typeof AuthedMePaymentMethodsRoute
   '/me/profile': typeof AuthedMeProfileRoute
@@ -521,6 +528,7 @@ export interface FileRoutesByTo {
   '/me/currencies': typeof AuthedMeCurrenciesRoute
   '/me/documents': typeof AuthedMeDocumentsRoute
   '/me/invoices': typeof AuthedMeInvoicesRoute
+  '/me/logbook': typeof AuthedMeLogbookRoute
   '/me/notifications': typeof AuthedMeNotificationsRoute
   '/me/payment-methods': typeof AuthedMePaymentMethodsRoute
   '/me/profile': typeof AuthedMeProfileRoute
@@ -589,6 +597,7 @@ export interface FileRoutesById {
   '/_authed/me/currencies': typeof AuthedMeCurrenciesRoute
   '/_authed/me/documents': typeof AuthedMeDocumentsRoute
   '/_authed/me/invoices': typeof AuthedMeInvoicesRoute
+  '/_authed/me/logbook': typeof AuthedMeLogbookRoute
   '/_authed/me/notifications': typeof AuthedMeNotificationsRoute
   '/_authed/me/payment-methods': typeof AuthedMePaymentMethodsRoute
   '/_authed/me/profile': typeof AuthedMeProfileRoute
@@ -657,6 +666,7 @@ export interface FileRouteTypes {
     | '/me/currencies'
     | '/me/documents'
     | '/me/invoices'
+    | '/me/logbook'
     | '/me/notifications'
     | '/me/payment-methods'
     | '/me/profile'
@@ -723,6 +733,7 @@ export interface FileRouteTypes {
     | '/me/currencies'
     | '/me/documents'
     | '/me/invoices'
+    | '/me/logbook'
     | '/me/notifications'
     | '/me/payment-methods'
     | '/me/profile'
@@ -790,6 +801,7 @@ export interface FileRouteTypes {
     | '/_authed/me/currencies'
     | '/_authed/me/documents'
     | '/_authed/me/invoices'
+    | '/_authed/me/logbook'
     | '/_authed/me/notifications'
     | '/_authed/me/payment-methods'
     | '/_authed/me/profile'
@@ -1112,6 +1124,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthedMeInvoicesRouteImport
       parentRoute: typeof AuthedRoute
     }
+    '/_authed/me/logbook': {
+      id: '/_authed/me/logbook'
+      path: '/me/logbook'
+      fullPath: '/me/logbook'
+      preLoaderRoute: typeof AuthedMeLogbookRouteImport
+      parentRoute: typeof AuthedRoute
+    }
     '/_authed/me/notifications': {
       id: '/_authed/me/notifications'
       path: '/me/notifications'
@@ -1322,6 +1341,7 @@ interface AuthedRouteChildren {
   AuthedMeCurrenciesRoute: typeof AuthedMeCurrenciesRoute
   AuthedMeDocumentsRoute: typeof AuthedMeDocumentsRoute
   AuthedMeInvoicesRoute: typeof AuthedMeInvoicesRoute
+  AuthedMeLogbookRoute: typeof AuthedMeLogbookRoute
   AuthedMeNotificationsRoute: typeof AuthedMeNotificationsRoute
   AuthedMePaymentMethodsRoute: typeof AuthedMePaymentMethodsRoute
   AuthedMeProfileRoute: typeof AuthedMeProfileRoute
@@ -1375,6 +1395,7 @@ const AuthedRouteChildren: AuthedRouteChildren = {
   AuthedMeCurrenciesRoute: AuthedMeCurrenciesRoute,
   AuthedMeDocumentsRoute: AuthedMeDocumentsRoute,
   AuthedMeInvoicesRoute: AuthedMeInvoicesRoute,
+  AuthedMeLogbookRoute: AuthedMeLogbookRoute,
   AuthedMeNotificationsRoute: AuthedMeNotificationsRoute,
   AuthedMePaymentMethodsRoute: AuthedMePaymentMethodsRoute,
   AuthedMeProfileRoute: AuthedMeProfileRoute,

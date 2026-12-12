@@ -1,0 +1,121 @@
+import { describe, expect, it } from "vitest";
+import {
+  buildForeFlightCsv,
+  buildMyFlightbookCsv,
+  filterFlightLogEntries,
+  formatTenthsHours,
+  type FlightLogEntry,
+} from "../flight-log";
+
+function sampleEntry(over: Partial<FlightLogEntry> = {}): FlightLogEntry {
+  return {
+    reservationId: 1,
+    date: "2026-12-01",
+    start: "2026-12-01T15:00:00.000Z",
+    end: "2026-12-01T16:30:00.000Z",
+    type: "dual",
+    roleOnFlight: "student",
+    tailNumber: "N172TS",
+    makeModel: "Cessna 172S",
+    resourceId: 101,
+    locationName: "Centennial Airport",
+    locationIcao: "KAPA",
+    instructorName: "Sam CFI",
+    studentName: "Alex Student",
+    hobbsOut: 12000,
+    hobbsIn: 12014,
+    tachOut: 9500,
+    tachIn: 9511,
+    flightTenths: 14,
+    dualTenths: 14,
+    soloTenths: 0,
+    simTenths: 0,
+    groundTenths: 5,
+    notes: 'Steep turns, "great landings"',
+    invoiceId: 500,
+    invoiceTotalCents: 32500,
+    invoicePaid: true,
+    lessonName: "Lesson 4",
+    lessonGrade: "S",
+    ...over,
+  };
+}
+
+describe("formatTenthsHours", () => {
+  it("formats integer tenths without floating point drift", () => {
+    expect(formatTenthsHours(0)).toBe("0.0");
+    expect(formatTenthsHours(10)).toBe("1.0");
+    expect(formatTenthsHours(14)).toBe("1.4");
+    expect(formatTenthsHours(235)).toBe("23.5");
+    expect(formatTenthsHours(null)).toBe("0.0");
+    expect(formatTenthsHours(undefined)).toBe("0.0");
+  });
+});
+
+describe("filterFlightLogEntries", () => {
+  const entries: FlightLogEntry[] = [
+    sampleEntry({ reservationId: 1, date: "2026-11-10", type: "dual", resourceId: 101 }),
+    sampleEntry({ reservationId: 2, date: "2026-12-01", type: "solo", resourceId: 102 }),
+    sampleEntry({ reservationId: 3, date: "2026-12-05", type: "sim", resourceId: 201 }),
+    sampleEntry({ reservationId: 4, date: "2026-12-09", type: "ground", resourceId: null }),
+  ];
+
+  it("filters by flight type", () => {
+    expect(filterFlightLogEntries(entries, { type: "dual" }).map((e) => e.reservationId)).toEqual([
+      1,
+    ]);
+    expect(filterFlightLogEntries(entries, { type: "solo" }).map((e) => e.reservationId)).toEqual([
+      2,
+    ]);
+    expect(filterFlightLogEntries(entries, { type: "ground" }).map((e) => e.reservationId)).toEqual(
+      [4]
+    );
+  });
+
+  it("filters by aircraft resourceId", () => {
+    expect(
+      filterFlightLogEntries(entries, { resourceId: "102" }).map((e) => e.reservationId)
+    ).toEqual([2]);
+  });
+
+  it("filters by inclusive date range", () => {
+    expect(
+      filterFlightLogEntries(entries, { from: "2026-12-01", to: "2026-12-05" }).map(
+        (e) => e.reservationId
+      )
+    ).toEqual([2, 3]);
+  });
+});
+
+describe("CSV builders", () => {
+  it("produces ForeFlight Logbook Import CSV with RFC 4180 escaping", () => {
+    const csv = buildForeFlightCsv([sampleEntry()]);
+    const lines = csv.split("\r\n");
+    expect(lines[0]).toBe("ForeFlight Logbook Import");
+    expect(lines[1]).toBe("Flights Table");
+    expect(lines[2]).toContain("Date,AircraftID,From,To,");
+    expect(lines[3]).toContain("2026-12-01,N172TS,KAPA,KAPA,");
+    expect(lines[3]).toContain('"Lesson 4 (S) - Steep turns, ""great landings"""');
+  });
+
+  it("produces MyFlightbook CSV with exact columns", () => {
+    const csv = buildMyFlightbookCsv([
+      sampleEntry({
+        type: "solo",
+        dualTenths: 0,
+        soloTenths: 15,
+        flightTenths: 15,
+        groundTenths: 0,
+        notes: "Solo pattern",
+        lessonName: null,
+        lessonGrade: null,
+      }),
+    ]);
+    const lines = csv.split("\r\n");
+    expect(lines[0]).toBe(
+      "Date,Tail Number,Model,Approaches,Hold,Landings,FS Night Landings,FS Day Landings,X-Country,Night,IMC,Simulated Instrument,Ground Simulator,Dual Received,Ground Training,Dual Given,PIC,SIC,Total Flight Time,Route,Comments"
+    );
+    expect(lines[1]).toContain("2026-12-01,N172TS,Cessna 172S,");
+    expect(lines[1]).toContain(",1.5,,1.5,KAPA,Solo pattern");
+  });
+});

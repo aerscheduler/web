@@ -33,6 +33,7 @@ import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 import { DOT_CLASS, personnelEntries, resourceIcon, typeLabel } from "./meta";
 import { CloseOutSection } from "./close-out-section";
+import { FlightCompanionCard } from "./flight-companion-card";
 import { ReservationAudit } from "./reservation-audit";
 import { ReservationStandby } from "@/components/slot-offers/reservation-standby";
 import { canCancelReservation, canEditReservation } from "./close-out";
@@ -319,6 +320,8 @@ export function ReservationDetailSheet({
           </SheetDetailFields>
 
           <ReservationStandby reservation={r} />
+
+          {r.type !== "maintenance" && <FlightCompanionCard reservationId={r.id} variant="sheet" />}
 
           <CloseOutSection reservation={r} variant="panel" actionSlot={actionSlot} />
 

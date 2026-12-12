@@ -1,6 +1,6 @@
 import * as React from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { CheckCircle2, Loader2, ShieldCheck } from "lucide-react";
+import { ArrowRight, Loader2, ShieldCheck } from "lucide-react";
 import { AuthShell } from "@/components/auth-shell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -104,27 +104,48 @@ function ExternalCfiSignFlightPage() {
             </p>
           </div>
         ) : signedDone ? (
-          <div className="space-y-4 rounded-xl border bg-card p-6 text-center">
-            <div className="mx-auto grid size-12 place-items-center rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
-              <CheckCircle2 className="size-6" />
+          <div className="overflow-hidden rounded-xl border bg-card">
+            <div className="flex items-start justify-between gap-3 border-b px-6 py-5">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="size-4 text-emerald-600 dark:text-emerald-400" />
+                  <h1 className="text-base font-semibold">Flight log entry signed and locked</h1>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Logged hours and training fields are now permanently locked per 14 CFR §61.51(h).
+                </p>
+              </div>
+              <Badge variant="success">Locked</Badge>
             </div>
-            <h1 className="text-lg font-semibold">Flight log entry signed and locked</h1>
-            <p className="text-sm text-muted-foreground">
-              Recorded under <strong>{signedDone.signerName}</strong> (CFI #
-              {signedDone.signerCertificateNumber}). Logged hours and training fields are now
-              permanently locked per 14 CFR §61.51(h).
-            </p>
-            <div className="rounded-lg border bg-muted/30 p-4 text-left text-xs text-muted-foreground">
-              <div className="font-medium text-foreground">Teaching independent students?</div>
-              <p className="mt-1">
-                AerScheduler gives independent instructors and pilots a free digital logbook, live
-                FAA currency, and scheduling tools on web, iOS, and Android.
-              </p>
+
+            <dl className="divide-y px-6 text-sm">
+              <div className="flex items-center justify-between gap-4 py-3">
+                <dt className="text-xs text-muted-foreground">Signing instructor</dt>
+                <dd className="font-medium text-foreground">{signedDone.signerName}</dd>
+              </div>
+              <div className="flex items-center justify-between gap-4 py-3">
+                <dt className="text-xs text-muted-foreground">FAA CFI certificate</dt>
+                <dd className="font-mono text-xs font-medium text-foreground">
+                  {signedDone.signerCertificateNumber}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-4 py-3">
+                <dt className="text-xs text-muted-foreground">Verification link</dt>
+                <dd className="text-xs text-muted-foreground">Single-use token consumed</dd>
+              </div>
+            </dl>
+
+            <div className="flex flex-col gap-2 border-t bg-muted/25 px-6 py-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="text-xs text-muted-foreground">
+                <span className="font-medium text-foreground">Teaching independent students?</span>{" "}
+                Free digital logbook and FAA currency on web, iOS, and Android.
+              </div>
               <Link
                 to="/signup"
-                className="mt-2 inline-block font-medium text-primary hover:underline"
+                className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-primary hover:underline"
               >
                 Create a free AerScheduler account
+                <ArrowRight className="size-3.5" aria-hidden />
               </Link>
             </div>
           </div>

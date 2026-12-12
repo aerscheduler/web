@@ -1,9 +1,12 @@
 import { expect, type Page } from "@playwright/test";
 
 export async function dismissCookieBanner(page: Page) {
+  const decline = page.getByRole("button", { name: /^Decline$/i });
   const accept = page.getByRole("button", { name: /^Accept$/i });
-  if (await accept.isVisible().catch(() => false)) {
-    await accept.click();
+  const btn = decline.or(accept).first();
+  if (await btn.waitFor({ state: "visible", timeout: 1_500 }).then(() => true).catch(() => false)) {
+    await btn.click();
+    await btn.waitFor({ state: "hidden", timeout: 2_000 }).catch(() => {});
   }
 }
 

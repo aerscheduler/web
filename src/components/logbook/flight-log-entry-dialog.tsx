@@ -1,10 +1,14 @@
 import * as React from "react";
 import { Link } from "@tanstack/react-router";
 import {
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
+  Link2,
   Loader2,
   Lock,
+  Navigation,
   Plus,
   Receipt,
   ShieldCheck,
@@ -16,6 +20,8 @@ import {
   FLIGHT_CATEGORY_CLASSES,
   formatTenthsHours,
   parseHoursInputToTenths,
+  useAirportDistance,
+  useCreateExternalSignLink,
   useCreateFlightLogEntry,
   useDeleteFlightLogEntry,
   useRequestFlightLogSignature,
@@ -136,6 +142,7 @@ export function FlightLogEntryDialog({
   const upsertResMut = useUpsertReservationLogEntry();
   const deleteMut = useDeleteFlightLogEntry();
   const reqSigMut = useRequestFlightLogSignature();
+  const externalSignMut = useCreateExternalSignLink();
 
   const isSigned = Boolean(entry?.signature?.signedAt);
   const isSignaturePending = Boolean(entry?.signature?.requestedAt && !isSigned);
@@ -179,6 +186,10 @@ export function FlightLogEntryDialog({
   const [remarks, setRemarks] = React.useState("");
   const [confirmDelete, setConfirmDelete] = React.useState(false);
   const [formError, setFormError] = React.useState<string | null>(null);
+  const [externalSignUrl, setExternalSignUrl] = React.useState<string | null>(null);
+  const [copiedExternalLink, setCopiedExternalLink] = React.useState(false);
+
+  const distanceQ = useAirportDistance(departureIcao, destinationIcao, open && !isSigned);
 
   // Track fields the pilot manually edited on a new entry so smart auto-mirroring never fights them.
   const touchedRef = React.useRef({
@@ -269,6 +280,8 @@ export function FlightLogEntryDialog({
     if (!open) return;
     setFormError(null);
     setConfirmDelete(false);
+    setExternalSignUrl(null);
+    setCopiedExternalLink(false);
     touchedRef.current = {
       pic: false,
       solo: false,
@@ -383,7 +396,8 @@ export function FlightLogEntryDialog({
     updateMut.isPending ||
     upsertResMut.isPending ||
     deleteMut.isPending ||
-    reqSigMut.isPending;
+    reqSigMut.isPending ||
+    externalSignMut.isPending;
 
   function buildPayload(): FlightLogEntryMutationInput {
     if (isSigned) {
@@ -527,6 +541,39 @@ export function FlightLogEntryDialog({
           : err instanceof Error
             ? err.message
             : "Could not request CFI signature.";
+      setFormError(msg);
+    }
+  }
+
+  async function handleCreateExternalSignLink() {
+    setFormError(null);
+    try {
+      const saved = await saveEntry();
+      if (!saved) return;
+      const targetId = saved.logEntryId ?? entry?.logEntryId ?? null;
+      if (!targetId) {
+        setFormError("Save this flight first before generating an external CFI sign link.");
+        return;
+      }
+      const res = await externalSignMut.mutateAsync(targetId);
+      const parsed = new URL(res.url, window.location.origin);
+      const url = `${window.location.origin}${parsed.pathname}`;
+      setExternalSignUrl(url);
+      setCopiedExternalLink(false);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url).catch(() => undefined);
+        setCopiedExternalLink(true);
+        toast.success("External CFI sign link copied to clipboard (valid 7 days).");
+      } else {
+        toast.success("External CFI sign link ready to share (valid 7 days).");
+      }
+    } catch (err) {
+      const msg =
+        err instanceof ApiError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : "Could not create external CFI sign link.";
       setFormError(msg);
     }
   }
@@ -931,6 +978,38 @@ export function FlightLogEntryDialog({
                 ))}
               </div>
             ) : null}
+
+            {!isSigned && distanceQ.data?.distanceNm != null ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/30 px-3 py-2 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Navigation className="size-3.5 text-primary" aria-hidden />
+                  <span className="font-medium tabular-nums text-foreground">
+                    {distanceQ.data.from?.ident} -&gt; {distanceQ.data.to?.ident}:{" "}
+                    {distanceQ.data.distanceNm} NM straight-line
+                  </span>
+                  {distanceQ.data.qualifiesFor50NmXc ? (
+                    <Badge className="bg-emerald-600/15 text-[11px] text-emerald-700 hover:bg-emerald-600/15 dark:text-emerald-400">
+                      Qualifies for 50 NM XC (§61.1)
+                    </Badge>
+                  ) : distanceQ.data.distanceNm > 0 ? (
+                    <span className="text-muted-foreground">Under 50 NM rating XC threshold</span>
+                  ) : null}
+                </div>
+                {distanceQ.data.qualifiesFor50NmXc &&
+                totalStr.trim() &&
+                xcStr.trim() !== totalStr.trim() ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-6 px-2 text-[11px]"
+                    onClick={() => setXcStr(totalStr)}
+                  >
+                    Set XC to {totalStr} hr
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
           </div>
 
           {/* Flight hours (decimal tenths) */}
@@ -1206,6 +1285,45 @@ export function FlightLogEntryDialog({
             </div>
           ) : null}
 
+          {externalSignUrl ? (
+            <div className="space-y-2 rounded-lg border bg-muted/30 p-3 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium text-foreground">
+                  Single-use external CFI sign-off link (valid 7 days)
+                </span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-6 px-2 text-[11px]"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(externalSignUrl).then(() => {
+                      setCopiedExternalLink(true);
+                      toast.success("Sign-off link copied.");
+                    });
+                  }}
+                >
+                  {copiedExternalLink ? (
+                    <>
+                      <Check className="size-3" /> Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="size-3" /> Copy link
+                    </>
+                  )}
+                </Button>
+              </div>
+              <p className="break-all rounded border bg-background px-2 py-1.5 font-mono text-[11px] text-muted-foreground">
+                {externalSignUrl}
+              </p>
+              <p className="text-[11px] text-muted-foreground">
+                Text or email this link to any independent CFI. No AerScheduler account is required
+                to sign per 14 CFR §61.51(h). Editing flight hours invalidates the link.
+              </p>
+            </div>
+          ) : null}
+
           <DialogFooter className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex flex-wrap items-center gap-2">
               {entry?.logEntryId != null && !isSigned ? (
@@ -1257,6 +1375,19 @@ export function FlightLogEntryDialog({
                 >
                   <CheckCircle2 className="size-3.5" />
                   Request CFI signature
+                </Button>
+              ) : null}
+
+              {!isSigned && roleOnFlight !== "instructor" ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={saving}
+                  onClick={() => void handleCreateExternalSignLink()}
+                >
+                  <Link2 className="size-3.5" />
+                  Share external CFI link
                 </Button>
               ) : null}
             </div>

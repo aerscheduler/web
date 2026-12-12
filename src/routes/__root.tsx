@@ -52,6 +52,7 @@ const TITLES: Array<[string, string]> = [
   ["/join", "Join an organization"],
   ["/book/confirm", "Confirm request"],
   ["/book", "Request a flight"],
+  ["/sign-flight", "Sign flight log"],
   ["/demo", "Demo"],
   ["/login", "Sign in"],
   ["/signup", "Create account"],

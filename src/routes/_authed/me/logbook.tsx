@@ -4,12 +4,14 @@ import {
   BookOpen,
   CalendarDays,
   ChevronDown,
+  ClipboardCheck,
   Clock,
   Compass,
   Download,
   FileCheck2,
   GraduationCap,
   Loader2,
+  MapPin,
   Plane,
   Plus,
   Receipt,
@@ -72,10 +74,12 @@ import { FlightLogImportDialog } from "@/components/logbook/flight-log-import-di
 import { FaaCurrencyPanel } from "@/components/logbook/faa-currency-panel";
 import { Iacra8710Panel } from "@/components/logbook/iacra-8710-panel";
 import { PendingSignaturesPanel } from "@/components/logbook/pending-signatures-panel";
+import { DpeAuditPanel } from "@/components/logbook/dpe-audit-panel";
+import { RouteMapPanel } from "@/components/logbook/route-map-panel";
 
 export const FACET_KEYS = ["type", "resourceId", "source", "signed", "dateRange"] as const;
 
-type LogbookTab = "flights" | "currency" | "8710" | "signatures";
+type LogbookTab = "flights" | "map" | "currency" | "8710" | "audit" | "signatures";
 
 export const Route = createFileRoute("/_authed/me/logbook")({
   validateSearch: (s) => {
@@ -83,8 +87,10 @@ export const Route = createFileRoute("/_authed/me/logbook")({
     const rawTab = typeof s.tab === "string" ? s.tab : undefined;
     const tab: LogbookTab | undefined =
       rawTab === "flights" ||
+      rawTab === "map" ||
       rawTab === "currency" ||
       rawTab === "8710" ||
+      rawTab === "audit" ||
       rawTab === "signatures"
         ? rawTab
         : undefined;
@@ -235,6 +241,8 @@ function entryRow(
         {entry.source === "manual" ? <ListTag>Personal</ListTag> : null}
         {entry.source === "foreflight" ||
         entry.source === "myflightbook" ||
+        entry.source === "logten" ||
+        entry.source === "garmin" ||
         entry.source === "generic" ? (
           <ListTag>Imported</ListTag>
         ) : null}
@@ -582,12 +590,23 @@ function MyFlightLogPage() {
   }
 
   const railSections = useMemo<RailSection[]>(() => {
+    const auditIssueCount =
+      (logQ.data?.audit?.errorCount ?? 0) + (logQ.data?.audit?.warningCount ?? 0);
     const items: RailItem[] = [
       {
         value: "flights",
         label: "Flights",
         icon: BookOpen,
         count: summary && summary.flightCount > 0 ? summary.flightCount : undefined,
+      },
+      {
+        value: "map",
+        label: "Route Map",
+        icon: MapPin,
+        count:
+          logQ.data?.routeMap && logQ.data.routeMap.stats.uniqueAirports > 0
+            ? logQ.data.routeMap.stats.uniqueAirports
+            : undefined,
       },
       {
         value: "currency",
@@ -599,6 +618,12 @@ function MyFlightLogPage() {
         label: "IACRA 8710-1",
         icon: FileCheck2,
       },
+      {
+        value: "audit",
+        label: "DPE Audit",
+        icon: ClipboardCheck,
+        count: auditIssueCount > 0 ? auditIssueCount : undefined,
+      },
     ];
     if (canSignEntries || pendingSignatures.length > 0) {
       items.push({
@@ -609,7 +634,7 @@ function MyFlightLogPage() {
       });
     }
     return [{ label: "Logbook", items }];
-  }, [summary, canSignEntries, pendingSignatures.length]);
+  }, [summary, logQ.data?.audit, logQ.data?.routeMap, canSignEntries, pendingSignatures.length]);
 
   const isEmpty = !logQ.isPending && !logQ.isError && entries.length === 0;
 
@@ -706,7 +731,23 @@ function MyFlightLogPage() {
         </div>
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto print:block print:h-auto print:overflow-visible">
-          {activeTab === "currency" ? (
+          {activeTab === "map" ? (
+            logQ.isPending ? (
+              <ListTableSkeleton columns={COLUMNS} />
+            ) : logQ.isError ? (
+              <Card className={emptyFillClass}>
+                <ErrorState error={logQ.error} onRetry={() => void logQ.refetch()} />
+              </Card>
+            ) : (
+              <RouteMapPanel
+                routeMap={logQ.data?.routeMap}
+                onSelectAirport={(ident) => {
+                  setSearch(ident);
+                  pickTab("flights");
+                }}
+              />
+            )
+          ) : activeTab === "currency" ? (
             logQ.isPending ? (
               <ListTableSkeleton columns={COLUMNS} />
             ) : logQ.isError ? (
@@ -731,6 +772,28 @@ function MyFlightLogPage() {
                 endorsements={logQ.data.endorsements}
               />
             ) : null
+          ) : activeTab === "audit" ? (
+            logQ.isPending ? (
+              <ListTableSkeleton columns={COLUMNS} />
+            ) : logQ.isError ? (
+              <Card className={emptyFillClass}>
+                <ErrorState error={logQ.error} onRetry={() => void logQ.refetch()} />
+              </Card>
+            ) : (
+              <DpeAuditPanel
+                audit={logQ.data?.audit}
+                onFixEntry={(issue) => {
+                  const found = entries.find(
+                    (e) =>
+                      e.entryKey === issue.entryId ||
+                      (issue.logEntryId != null && e.logEntryId === issue.logEntryId)
+                  );
+                  if (found) {
+                    openEditFlight(found);
+                  }
+                }}
+              />
+            )
           ) : activeTab === "signatures" ? (
             pendingSigQ.isPending ? (
               <ListTableSkeleton columns={COLUMNS} />

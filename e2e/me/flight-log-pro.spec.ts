@@ -421,3 +421,239 @@ test.describe("Org-less Personal Pilot onboarding and standalone flight log", ()
     expect(JSON.stringify(callJson.result)).toContain("N442PP");
   });
 });
+
+test.describe("Flight Log Wave 2 (DPE Audit, Route Map, LogTen/Garmin import, External CFI Sign Link)", () => {
+  test.use({ storageState: ".auth/student.json" });
+
+  const createdIds: number[] = [];
+
+  test.afterAll(async ({ request }) => {
+    const { base, token } = await loginApi(request, ACCOUNTS.student);
+    const headers = { Authorization: `Bearer ${token}` };
+    for (const id of createdIds) {
+      await request.delete(`${base}/me/flight-log/entries/${id}`, { headers }).catch(() => {});
+    }
+  });
+
+  test("runs DPE Audit, renders Route Map, imports LogTen TSV & Garmin CSV, and completes external CFI sign-off end-to-end", async ({
+    page,
+    browser,
+    request,
+  }) => {
+    const { base, token } = await loginApi(request, ACCOUNTS.student);
+    const headers = { Authorization: `Bearer ${token}` };
+
+    // 1. Create an unsigned dual flight (KAPA -> KBOI) + second XC leg (KAPA -> KCUH) so DPE Audit & Route Map shine
+    const dualRes = await request.post(`${base}/me/flight-log/entries`, {
+      headers,
+      data: {
+        date: "2026-12-09",
+        flightType: "dual",
+        tailNumber: "N882W2",
+        makeModel: "Cessna 172S",
+        categoryClass: "ASEL",
+        departureIcao: "KAPA",
+        destinationIcao: "KBOI",
+        route: "KAPA KBOI",
+        totalTenths: 18,
+        dualReceivedTenths: 18,
+        crossCountryTenths: 0,
+        dayTakeoffs: 1,
+        dayLandingsFullStop: 1,
+      },
+    });
+    expect(dualRes.status()).toBe(201);
+    const dualId = (await dualRes.json()).data.logEntryId as number;
+    createdIds.push(dualId);
+
+    const leg2Res = await request.post(`${base}/me/flight-log/entries`, {
+      headers,
+      data: {
+        date: "2026-12-06",
+        flightType: "solo",
+        tailNumber: "N882W2",
+        makeModel: "Cessna 172S",
+        categoryClass: "ASEL",
+        departureIcao: "KAPA",
+        destinationIcao: "KCUH",
+        route: "KAPA KCUH",
+        totalTenths: 32,
+        picTenths: 32,
+        soloTenths: 32,
+        crossCountryTenths: 32,
+        dayTakeoffs: 1,
+        dayLandingsFullStop: 1,
+        remarks: "Solo cross-country to Cushing",
+      },
+    });
+    expect(leg2Res.status()).toBe(201);
+    createdIds.push((await leg2Res.json()).data.logEntryId as number);
+
+    // 2. Open /me/logbook and check DPE Audit tab + click Review entry
+    await page.goto("/me/logbook");
+    await dismissCookieBanner(page);
+    await expect(page.getByRole("heading", { name: /^Flight log$/i })).toBeVisible({
+      timeout: 20_000,
+    });
+
+    await page.getByRole("button", { name: /DPE Audit/i }).click();
+    await expect(page.getByText(/DPE Pre-Checkride Audit/i)).toBeVisible();
+    await expect(page.getByText(/Dual training missing CFI signature/i).first()).toBeVisible();
+    if (process.env.WAVE2_SHOT_DIR) {
+      await page.waitForTimeout(450);
+      await page.screenshot({
+        path: `${process.env.WAVE2_SHOT_DIR}/web-11-dpe-audit-desktop.png`,
+        animations: "disabled",
+      });
+    }
+    await page.getByRole("button", { name: /Review entry/i }).first().click();
+    await expect(page.getByRole("heading", { name: /Edit flight/i })).toBeVisible();
+    await expect(page.getByText(/Qualifies for 50 NM XC/i)).toBeVisible({ timeout: 10_000 });
+    if (process.env.WAVE2_SHOT_DIR) {
+      await page.waitForTimeout(400);
+      await page.screenshot({
+        path: `${process.env.WAVE2_SHOT_DIR}/web-13-entry-distance-xc-desktop.png`,
+        animations: "disabled",
+      });
+    }
+    await page.keyboard.press("Escape");
+
+    // 3. Open Route Map tab and verify geodesic route between KAPA and KCHD renders cleanly
+    await page.getByRole("button", { name: /Route Map/i }).click();
+    await expect(page.getByText(/Career flight route map/i).first()).toBeVisible();
+    if (process.env.WAVE2_SHOT_DIR) {
+      await page.waitForTimeout(450);
+      await page.screenshot({
+        path: `${process.env.WAVE2_SHOT_DIR}/web-12-route-map-desktop.png`,
+        animations: "disabled",
+      });
+    }
+
+    // 4. Verify Distance endpoint calculates exact NM + 50 NM XC eligibility for KAPA -> KBOI
+    const distRes = await request.get(`${base}/me/flight-log/distance`, {
+      headers,
+      params: { from: "KAPA", to: "KBOI" },
+    });
+    expect(distRes.ok()).toBeTruthy();
+    const distJson = await distRes.json();
+    expect(distJson.data.distanceNm).toBeGreaterThan(500);
+    expect(distJson.data.qualifiesFor50NmXc).toBe(true);
+
+    // 5. Verify LogTen Pro TSV & Garmin Pilot CSV auto-detection via import dryRun
+    const logTenTsv = [
+      "flight_flightDate\taircraft_aircraftID\taircraftType_model\tflight_from\tflight_to\tflight_totalTime\tflight_pic\tflight_remarks",
+      "2026-11-10\tN771LT\tC172\tKAPA\tKCOS\t1.3\t1.3\tE2E-LogTen import",
+    ].join("\n");
+    const ltDry = await request.post(`${base}/me/flight-log/import`, {
+      headers,
+      data: { csv: logTenTsv, dryRun: true },
+    });
+    expect(ltDry.ok()).toBeTruthy();
+    expect((await ltDry.json()).data.detectedFormat).toBe("logten");
+
+    const garminCsv = [
+      "Date,Aircraft Ident,Aircraft Type,Departure,Destination,Total Time,PIC,Cross Country,Remarks",
+      "2026-11-12,N772GP,SR22,KAPA,KPUB,1.6,1.6,1.6,E2E-Garmin import",
+    ].join("\n");
+    const gpDry = await request.post(`${base}/me/flight-log/import`, {
+      headers,
+      data: { csv: garminCsv, dryRun: true },
+    });
+    expect(gpDry.ok()).toBeTruthy();
+    expect((await gpDry.json()).data.detectedFormat).toBe("garmin");
+
+    // 6. Bait-and-switch protection: create link, edit hours, verify token is invalidated
+    const baitRes = await request.post(`${base}/me/flight-log/entries`, {
+      headers,
+      data: {
+        date: "2026-12-07",
+        flightType: "dual",
+        tailNumber: "N883W2",
+        categoryClass: "ASEL",
+        totalTenths: 10,
+        dualReceivedTenths: 10,
+      },
+    });
+    expect(baitRes.status()).toBe(201);
+    const baitId = (await baitRes.json()).data.logEntryId as number;
+    createdIds.push(baitId);
+
+    const baitLinkRes = await request.post(
+      `${base}/me/flight-log/entries/${baitId}/external-sign-link`,
+      { headers, data: {} }
+    );
+    expect(baitLinkRes.ok()).toBeTruthy();
+    const baitUrl = (await baitLinkRes.json()).data.url as string;
+    const baitToken = baitUrl.split("/sign-flight/")[1]!;
+
+    // Edit hours -> must revoke token
+    const tamperRes = await request.patch(`${base}/me/flight-log/entries/${baitId}`, {
+      headers,
+      data: { totalTenths: 25 },
+    });
+    expect(tamperRes.ok()).toBeTruthy();
+    const stalePreview = await request.get(`${base}/public/flight-log/sign/${baitToken}`);
+    expect(stalePreview.status()).toBe(404);
+
+    // 7. Full end-to-end External CFI Sign-Off in an unauthenticated browser context!
+    const linkRes = await request.post(
+      `${base}/me/flight-log/entries/${dualId}/external-sign-link`,
+      { headers, data: {} }
+    );
+    expect(linkRes.ok()).toBeTruthy();
+    const externalUrl = (await linkRes.json()).data.url as string;
+    const extToken = externalUrl.split("/sign-flight/")[1]!;
+    expect(extToken.length).toBeGreaterThan(20);
+
+    const cfiContext = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+    const cfiPage = await cfiContext.newPage();
+    await cfiPage.goto(`/sign-flight/${extToken}`);
+    await dismissCookieBanner(cfiPage);
+
+    await expect(cfiPage.getByRole("heading", { name: /Sign flight log entry/i })).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(cfiPage.getByText("N882W2")).toBeVisible();
+
+    await cfiPage.getByLabel(/Instructor full name/i).fill("Capt. Morgan CFI");
+    await cfiPage.getByLabel(/CFI certificate/i).fill("9944123CFI");
+    await cfiPage.getByLabel(/Training description/i).fill("Excellent cross-country navigation");
+    if (process.env.WAVE2_SHOT_DIR) {
+      await cfiPage.screenshot({
+        path: `${process.env.WAVE2_SHOT_DIR}/web-14-external-cfi-sign-desktop.png`,
+        fullPage: true,
+        animations: "disabled",
+      });
+    }
+    await cfiPage.getByRole("button", { name: /Sign & lock entry/i }).click();
+
+    await expect(
+      cfiPage.getByRole("heading", { name: /Flight log entry signed and locked/i })
+    ).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(
+      cfiPage.getByRole("link", { name: /Create a free AerScheduler account/i })
+    ).toBeVisible();
+    if (process.env.WAVE2_SHOT_DIR) {
+      await cfiPage.screenshot({
+        path: `${process.env.WAVE2_SHOT_DIR}/web-15-external-cfi-signed-desktop.png`,
+        fullPage: true,
+        animations: "disabled",
+      });
+    }
+
+    // Token cannot be reused (must return 404)
+    const reuseRes = await request.get(`${base}/public/flight-log/sign/${extToken}`);
+    expect(reuseRes.status()).toBe(404);
+
+    await cfiContext.close();
+
+    // Student's entry is now signed and locked against hour edits (409)
+    const lockRes = await request.patch(`${base}/me/flight-log/entries/${dualId}`, {
+      headers,
+      data: { totalTenths: 50 },
+    });
+    expect(lockRes.status()).toBe(409);
+  });
+});

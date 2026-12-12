@@ -4,7 +4,14 @@ import { API_URL } from "@/lib/env";
 
 export type FlightLogRole = "student" | "renter" | "instructor";
 export type FlightLogCsvFormat = "foreflight" | "myflightbook";
-export type FlightLogSource = "reservation" | "manual" | "foreflight" | "myflightbook" | "generic";
+export type FlightLogSource =
+  | "reservation"
+  | "manual"
+  | "foreflight"
+  | "myflightbook"
+  | "logten"
+  | "garmin"
+  | "generic";
 export type FlightLogScope = "all" | "org";
 
 export type FlightCategoryClass =
@@ -218,6 +225,108 @@ export interface FlightLogEndorsementSummary {
   signerCertificateExpiry: string | null;
 }
 
+export type DpeAuditSeverity = "error" | "warning" | "info";
+
+export interface DpeAuditIssue {
+  code:
+    | "MATH_EXCEEDS_TOTAL"
+    | "SOLO_AND_DUAL_CONFLICT"
+    | "UNSIGNED_DUAL"
+    | "DUAL_MISSING_REMARKS"
+    | "XC_UNDER_50NM"
+    | "LANDINGS_WITHOUT_TAKEOFFS";
+  severity: DpeAuditSeverity;
+  title: string;
+  detail: string;
+  entryId: string;
+  logEntryId: number | null;
+  reservationId: number | null;
+  date: string;
+  tailNumber: string | null;
+}
+
+export interface DpeAuditSummary {
+  status: "ready" | "attention" | "issues";
+  checkedFlights: number;
+  errorCount: number;
+  warningCount: number;
+  infoCount: number;
+  issues: DpeAuditIssue[];
+}
+
+export interface RouteMapAirport {
+  ident: string;
+  name: string;
+  lat: number;
+  lon: number;
+  region: string | null;
+  country: string | null;
+  visits: number;
+}
+
+export interface RouteMapLeg {
+  from: string;
+  to: string;
+  count: number;
+  distanceNm: number;
+}
+
+export interface FlightLogRouteMap {
+  airports: RouteMapAirport[];
+  legs: RouteMapLeg[];
+  stats: {
+    uniqueAirports: number;
+    uniqueRegions: number;
+    totalDistanceNm: number;
+    longestLegNm: number;
+    longestLeg: { from: string; to: string; distanceNm: number } | null;
+  };
+}
+
+export interface AirportDistanceResult {
+  from: { ident: string; name: string; lat: number; lon: number; region: string | null } | null;
+  to: { ident: string; name: string; lat: number; lon: number; region: string | null } | null;
+  distanceNm: number | null;
+  qualifiesFor50NmXc: boolean;
+}
+
+export interface ExternalSignLinkResult {
+  url: string;
+  expiresAt: string;
+}
+
+export interface ExternalSignPreview {
+  pilotName: string;
+  date: string;
+  flightType: string;
+  tailNumber: string | null;
+  makeModel: string | null;
+  categoryClass: FlightCategoryClass;
+  departureIcao: string | null;
+  destinationIcao: string | null;
+  route: string | null;
+  totalTenths: number;
+  dualReceivedTenths: number;
+  nightTenths: number;
+  crossCountryTenths: number;
+  actualInstrumentTenths: number;
+  simulatedInstrumentTenths: number;
+  simTenths: number;
+  groundTenths: number;
+  dayTakeoffs: number;
+  dayLandingsFullStop: number;
+  nightTakeoffs: number;
+  nightLandingsFullStop: number;
+  holds: number;
+  approachCount: number;
+  approaches: FlightLogApproach[];
+  isFlightReview: boolean;
+  isIpc: boolean;
+  isCheckride: boolean;
+  remarks: string | null;
+  expiresAt: string;
+}
+
 export interface MyFlightLogResponse {
   summary: FlightLogSummary;
   byAircraft: FlightLogAircraftSummary[];
@@ -225,6 +334,8 @@ export interface MyFlightLogResponse {
   currency: FaaCurrencySnapshot;
   iacra8710: Iacra8710Matrix;
   endorsements: FlightLogEndorsementSummary[];
+  audit?: DpeAuditSummary;
+  routeMap?: FlightLogRouteMap;
 }
 
 export interface PendingFlightLogSignatureItem {
@@ -299,7 +410,7 @@ export interface FlightLogEntryMutationInput {
 }
 
 export interface FlightLogImportSummary {
-  detectedFormat: "foreflight" | "myflightbook" | "generic";
+  detectedFormat: "foreflight" | "myflightbook" | "logten" | "garmin" | "generic";
   dryRun: boolean;
   totalRowsParsed: number;
   importedCount: number;
@@ -436,7 +547,11 @@ export function filterFlightLogEntries(
 
     if (sourceList.length > 0) {
       const normalizedSource =
-        entry.source === "foreflight" || entry.source === "myflightbook" || entry.source === "generic"
+        entry.source === "foreflight" ||
+        entry.source === "myflightbook" ||
+        entry.source === "logten" ||
+        entry.source === "garmin" ||
+        entry.source === "generic"
           ? "imported"
           : entry.source;
       if (!sourceList.includes(normalizedSource) && !sourceList.includes(entry.source)) {
@@ -931,6 +1046,55 @@ export function useSignFlightLogEntry() {
         },
       }),
     onSuccess: invalidate,
+  });
+}
+
+export function useAirportDistance(from: string, to: string, enabled = true) {
+  const f = from.trim().toUpperCase();
+  const t = to.trim().toUpperCase();
+  const ready = enabled && f.length >= 3 && t.length >= 3;
+  return useQuery({
+    queryKey: ["me", "flight-log", "distance", f, t],
+    queryFn: () =>
+      api<AirportDistanceResult>("/me/flight-log/distance", {
+        query: { from: f, to: t },
+      }),
+    enabled: ready,
+    staleTime: 60 * 60 * 1000,
+    retry: false,
+  });
+}
+
+export function useCreateExternalSignLink() {
+  const invalidate = useInvalidateFlightLog();
+  return useMutation({
+    mutationFn: (logEntryId: number) =>
+      api<ExternalSignLinkResult>(`/me/flight-log/entries/${logEntryId}/external-sign-link`, {
+        method: "POST",
+        body: {},
+      }),
+    onSuccess: invalidate,
+  });
+}
+
+export async function fetchExternalSignPreview(token: string): Promise<ExternalSignPreview> {
+  return api<ExternalSignPreview>(`/public/flight-log/sign/${encodeURIComponent(token)}`, {
+    method: "GET",
+  });
+}
+
+export async function submitExternalSign(
+  token: string,
+  payload: {
+    signerName: string;
+    certificateNumber: string;
+    certificateExpiry?: string | null;
+    instructorRemarks?: string | null;
+  }
+): Promise<{ signed: true; date: string; signerName: string; signerCertificateNumber: string }> {
+  return api(`/public/flight-log/sign/${encodeURIComponent(token)}`, {
+    method: "POST",
+    body: payload,
   });
 }
 

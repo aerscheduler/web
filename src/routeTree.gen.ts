@@ -40,6 +40,7 @@ import { Route as AuthedTrainingRouteImport } from './routes/_authed/training'
 import { Route as AuthCallbackRouteImport } from './routes/auth/callback'
 import { Route as BookConfirmRouteImport } from './routes/book.confirm'
 import { Route as OauthAuthorizeRouteImport } from './routes/oauth.authorize'
+import { Route as SignFlightTokenRouteImport } from './routes/sign-flight.$token'
 import { Route as AuthedAircraftResourceIdRouteImport } from './routes/_authed/aircraft_.$resourceId'
 import { Route as AuthedDevBookingZoneBannerRouteImport } from './routes/_authed/dev.booking-zone-banner'
 import { Route as AuthedMeIndexRouteImport } from './routes/_authed/me/index'
@@ -230,6 +231,11 @@ const BookConfirmRoute = BookConfirmRouteImport.update({
 const OauthAuthorizeRoute = OauthAuthorizeRouteImport.update({
   id: '/oauth/authorize',
   path: '/oauth/authorize',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SignFlightTokenRoute = SignFlightTokenRouteImport.update({
+  id: '/sign-flight/$token',
+  path: '/sign-flight/$token',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AuthedAircraftResourceIdRoute =
@@ -454,6 +460,7 @@ export interface FileRoutesByFullPath {
   '/auth/callback': typeof AuthCallbackRoute
   '/book/confirm': typeof BookConfirmRoute
   '/oauth/authorize': typeof OauthAuthorizeRoute
+  '/sign-flight/$token': typeof SignFlightTokenRoute
   '/aircraft/$resourceId': typeof AuthedAircraftResourceIdRoute
   '/dev/booking-zone-banner': typeof AuthedDevBookingZoneBannerRoute
   '/me/availability': typeof AuthedMeAvailabilityRoute
@@ -521,6 +528,7 @@ export interface FileRoutesByTo {
   '/auth/callback': typeof AuthCallbackRoute
   '/book/confirm': typeof BookConfirmRoute
   '/oauth/authorize': typeof OauthAuthorizeRoute
+  '/sign-flight/$token': typeof SignFlightTokenRoute
   '/aircraft/$resourceId': typeof AuthedAircraftResourceIdRoute
   '/dev/booking-zone-banner': typeof AuthedDevBookingZoneBannerRoute
   '/me/availability': typeof AuthedMeAvailabilityRoute
@@ -590,6 +598,7 @@ export interface FileRoutesById {
   '/auth/callback': typeof AuthCallbackRoute
   '/book/confirm': typeof BookConfirmRoute
   '/oauth/authorize': typeof OauthAuthorizeRoute
+  '/sign-flight/$token': typeof SignFlightTokenRoute
   '/_authed/aircraft_/$resourceId': typeof AuthedAircraftResourceIdRoute
   '/_authed/dev/booking-zone-banner': typeof AuthedDevBookingZoneBannerRoute
   '/_authed/me/availability': typeof AuthedMeAvailabilityRoute
@@ -659,6 +668,7 @@ export interface FileRouteTypes {
     | '/auth/callback'
     | '/book/confirm'
     | '/oauth/authorize'
+    | '/sign-flight/$token'
     | '/aircraft/$resourceId'
     | '/dev/booking-zone-banner'
     | '/me/availability'
@@ -726,6 +736,7 @@ export interface FileRouteTypes {
     | '/auth/callback'
     | '/book/confirm'
     | '/oauth/authorize'
+    | '/sign-flight/$token'
     | '/aircraft/$resourceId'
     | '/dev/booking-zone-banner'
     | '/me/availability'
@@ -794,6 +805,7 @@ export interface FileRouteTypes {
     | '/auth/callback'
     | '/book/confirm'
     | '/oauth/authorize'
+    | '/sign-flight/$token'
     | '/_authed/aircraft_/$resourceId'
     | '/_authed/dev/booking-zone-banner'
     | '/_authed/me/availability'
@@ -846,6 +858,7 @@ export interface RootRouteChildren {
   AuthCallbackRoute: typeof AuthCallbackRoute
   BookConfirmRoute: typeof BookConfirmRoute
   OauthAuthorizeRoute: typeof OauthAuthorizeRoute
+  SignFlightTokenRoute: typeof SignFlightTokenRoute
   BookOrgSlugOfferingSlugRoute: typeof BookOrgSlugOfferingSlugRoute
 }
 
@@ -1066,6 +1079,13 @@ declare module '@tanstack/react-router' {
       path: '/oauth/authorize'
       fullPath: '/oauth/authorize'
       preLoaderRoute: typeof OauthAuthorizeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/sign-flight/$token': {
+      id: '/sign-flight/$token'
+      path: '/sign-flight/$token'
+      fullPath: '/sign-flight/$token'
+      preLoaderRoute: typeof SignFlightTokenRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_authed/aircraft_/$resourceId': {
@@ -1449,6 +1469,7 @@ const rootRouteChildren: RootRouteChildren = {
   AuthCallbackRoute: AuthCallbackRoute,
   BookConfirmRoute: BookConfirmRoute,
   OauthAuthorizeRoute: OauthAuthorizeRoute,
+  SignFlightTokenRoute: SignFlightTokenRoute,
   BookOrgSlugOfferingSlugRoute: BookOrgSlugOfferingSlugRoute,
 }
 export const routeTree = rootRouteImport

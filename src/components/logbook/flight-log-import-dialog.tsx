@@ -27,6 +27,8 @@ interface FlightLogImportDialogProps {
 const FORMAT_LABELS: Record<FlightLogImportSummary["detectedFormat"], string> = {
   foreflight: "ForeFlight Logbook CSV",
   myflightbook: "MyFlightbook CSV",
+  logten: "LogTen Pro Export",
+  garmin: "Garmin Pilot CSV",
   generic: "Generic Logbook CSV",
 };
 
@@ -109,10 +111,11 @@ export function FlightLogImportDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[90vh] overflow-y-auto overflow-x-hidden sm:max-w-xl">
         <DialogHeader className="min-w-0">
-          <DialogTitle>Import flight log CSV</DialogTitle>
+          <DialogTitle>Import flight log (CSV / TSV)</DialogTitle>
           <DialogDescription>
-            Bring your history from ForeFlight, MyFlightbook, or any spreadsheet CSV. Duplicates
-            are detected automatically so re-importing the same file is always safe.
+            Bring your history from ForeFlight, LogTen Pro, Garmin Pilot, MyFlightbook, or any
+            spreadsheet export. Duplicates are detected automatically so re-importing the same file
+            is always safe.
           </DialogDescription>
         </DialogHeader>
 
@@ -121,15 +124,15 @@ export function FlightLogImportDialog({
           <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed bg-muted/20 p-5 text-center">
             <FileSpreadsheet className="size-7 text-muted-foreground" />
             <div className="text-sm font-medium">
-              {fileName ?? "Choose a ForeFlight, MyFlightbook, or CSV logbook export"}
+              {fileName ?? "Choose a ForeFlight, LogTen Pro, Garmin Pilot, or MyFlightbook export"}
             </div>
             <p className="text-xs text-muted-foreground">
-              Supports decimal hours (1.4) and HH:MM (1:24), aircraft tables, landings, and approaches.
+              Supports CSV and tab-delimited TSV, decimal hours (1.4) and HH:MM (1:24), aircraft tables, landings, and approaches.
             </p>
             <input
               ref={fileInputRef}
               type="file"
-              accept=".csv,text/csv,text/plain"
+              accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values,text/plain"
               className="hidden"
               onChange={(e) => void handleFileChange(e)}
             />
@@ -141,7 +144,7 @@ export function FlightLogImportDialog({
               onClick={() => fileInputRef.current?.click()}
             >
               <Upload className="size-3.5" />
-              Select CSV file
+              Select CSV / TSV file
             </Button>
           </div>
 

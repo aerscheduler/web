@@ -518,11 +518,12 @@ test.describe("Flight Log Wave 2 (DPE Audit, Route Map, LogTen/Garmin import, Ex
     }
     await page.keyboard.press("Escape");
 
-    // 3. Open Route Map tab and verify geodesic route between KAPA and KCHD renders cleanly
+    // 3. Open Route Map tab and verify interactive Leaflet geodesic route between KAPA, KBOI, and KCUH renders cleanly
     await page.getByRole("button", { name: /Route Map/i }).click();
     await expect(page.getByText(/Career flight route map/i).first()).toBeVisible();
+    await expect(page.locator(".leaflet-container")).toBeVisible({ timeout: 10_000 });
     if (process.env.WAVE2_SHOT_DIR) {
-      await page.waitForTimeout(450);
+      await page.waitForTimeout(1500);
       await page.screenshot({
         path: `${process.env.WAVE2_SHOT_DIR}/web-12-route-map-desktop.png`,
         animations: "disabled",

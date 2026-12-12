@@ -1,77 +1,275 @@
 import * as React from "react";
-import { Compass, Globe2, MapPin, Navigation, Route } from "lucide-react";
-import type { FlightLogRouteMap } from "@/lib/flight-log";
+import L from "leaflet";
+import "leaflet/dist/leaflet.css";
+import { useTheme } from "next-themes";
+import { Compass, Globe2, LocateFixed, MapPin, Moon, Navigation, Route, Sun } from "lucide-react";
+import type { FlightLogRouteMap, RouteMapAirport, RouteMapLeg } from "@/lib/flight-log";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
 
 interface RouteMapPanelProps {
   routeMap: FlightLogRouteMap | undefined;
   onSelectAirport?: (ident: string) => void;
 }
 
+const DEG2RAD = Math.PI / 180;
+const RAD2DEG = 180 / Math.PI;
+
+/**
+ * Compute true spherical great-circle (SLERP) points between two coordinates so
+ * cross-country legs arc naturally across Mercator tiles.
+ */
+function greatCirclePoints(
+  lat1: number,
+  lon1: number,
+  lat2: number,
+  lon2: number,
+  steps = 36
+): [number, number][] {
+  const phi1 = lat1 * DEG2RAD;
+  const lam1 = lon1 * DEG2RAD;
+  const phi2 = lat2 * DEG2RAD;
+  const lam2 = lon2 * DEG2RAD;
+
+  const x1 = Math.cos(phi1) * Math.cos(lam1);
+  const y1 = Math.cos(phi1) * Math.sin(lam1);
+  const z1 = Math.sin(phi1);
+
+  const x2 = Math.cos(phi2) * Math.cos(lam2);
+  const y2 = Math.cos(phi2) * Math.sin(lam2);
+  const z2 = Math.sin(phi2);
+
+  const dot = Math.max(-1, Math.min(1, x1 * x2 + y1 * y2 + z1 * z2));
+  const omega = Math.acos(dot);
+  if (omega < 1e-5) {
+    return [
+      [lat1, lon1],
+      [lat2, lon2],
+    ];
+  }
+  const sinOmega = Math.sin(omega);
+  const pts: [number, number][] = [];
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const a = Math.sin((1 - t) * omega) / sinOmega;
+    const b = Math.sin(t * omega) / sinOmega;
+    const x = a * x1 + b * x2;
+    const y = a * y1 + b * y2;
+    const z = a * z1 + b * z2;
+    const lat = Math.atan2(z, Math.hypot(x, y)) * RAD2DEG;
+    const lon = Math.atan2(y, x) * RAD2DEG;
+    pts.push([lat, lon]);
+  }
+  return pts;
+}
+
 export function RouteMapPanel({ routeMap, onSelectAirport }: RouteMapPanelProps) {
-  const [hoveredLeg, setHoveredLeg] = React.useState<string | null>(null);
-  const [hoveredAirport, setHoveredAirport] = React.useState<string | null>(null);
+  const { resolvedTheme } = useTheme();
+  const [mapStyleOverride, setMapStyleOverride] = React.useState<"dark" | "light" | null>(null);
+  const isDarkMap = mapStyleOverride ? mapStyleOverride === "dark" : resolvedTheme === "dark";
+
+  const [hoveredLeg, setHoveredLeg] = React.useState<RouteMapLeg | null>(null);
+  const [hoveredAirport, setHoveredAirport] = React.useState<RouteMapAirport | null>(null);
 
   const airports = routeMap?.airports ?? [];
   const legs = routeMap?.legs ?? [];
   const stats = routeMap?.stats;
 
-  // Compute responsive equirectangular projection padded nicely around the pilot's flown bounds.
-  const projection = React.useMemo(() => {
-    const W = 820;
-    const H = 380;
-    const PAD = 54;
+  const containerRef = React.useRef<HTMLDivElement | null>(null);
+  const mapRef = React.useRef<L.Map | null>(null);
+  const tileBaseRef = React.useRef<L.TileLayer | null>(null);
+  const tileRefLayerRef = React.useRef<L.TileLayer | null>(null);
+  const overlayRef = React.useRef<L.LayerGroup | null>(null);
+  const onSelectRef = React.useRef(onSelectAirport);
+  onSelectRef.current = onSelectAirport;
 
-    if (airports.length === 0) {
-      return { W, H, project: () => ({ x: W / 2, y: H / 2 }) };
+  const fitToRoutes = React.useCallback(() => {
+    const map = mapRef.current;
+    if (!map || airports.length === 0) return;
+    if (airports.length === 1) {
+      map.setView([airports[0].lat, airports[0].lon], 8, { animate: true });
+      return;
+    }
+    const bounds = L.latLngBounds(airports.map((a) => [a.lat, a.lon] as [number, number]));
+    map.fitBounds(bounds, { padding: [64, 64], maxZoom: 8, animate: true });
+  }, [airports]);
+
+  // Initialize Leaflet map once when airports exist.
+  React.useEffect(() => {
+    if (!containerRef.current || airports.length === 0) return;
+    if (mapRef.current) return;
+
+    const map = L.map(containerRef.current, {
+      zoomControl: false,
+      attributionControl: true,
+      scrollWheelZoom: true,
+      worldCopyJump: true,
+      minZoom: 2,
+      maxZoom: 13,
+    });
+
+    map.attributionControl.setPrefix(false);
+    L.control.zoom({ position: "bottomright" }).addTo(map);
+    overlayRef.current = L.layerGroup().addTo(map);
+    mapRef.current = map;
+
+    return () => {
+      map.remove();
+      mapRef.current = null;
+      tileBaseRef.current = null;
+      tileRefLayerRef.current = null;
+      overlayRef.current = null;
+    };
+  }, [airports.length > 0]);
+
+  // Swap Esri World Light/Dark Gray Canvas basemap + state/city reference labels when map mode changes.
+  React.useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (tileBaseRef.current) tileBaseRef.current.remove();
+    if (tileRefLayerRef.current) tileRefLayerRef.current.remove();
+
+    const baseService = isDarkMap ? "World_Dark_Gray_Base" : "World_Light_Gray_Base";
+    const refService = isDarkMap ? "World_Dark_Gray_Reference" : "World_Light_Gray_Reference";
+
+    tileBaseRef.current = L.tileLayer(
+      `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/${baseService}/MapServer/tile/{z}/{y}/{x}`,
+      {
+        maxZoom: 16,
+        attribution: "Tiles &copy; Esri",
+      }
+    ).addTo(map);
+
+    tileRefLayerRef.current = L.tileLayer(
+      `https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/${refService}/MapServer/tile/{z}/{y}/{x}`,
+      {
+        maxZoom: 16,
+        opacity: isDarkMap ? 0.85 : 0.9,
+      }
+    ).addTo(map);
+  }, [isDarkMap, airports.length > 0]);
+
+  // Draw great-circle arcs and interactive airport markers whenever data or theme changes.
+  React.useEffect(() => {
+    const map = mapRef.current;
+    const group = overlayRef.current;
+    if (!map || !group) return;
+
+    group.clearLayers();
+    if (airports.length === 0) return;
+
+    const airportByIdent = new Map<string, RouteMapAirport>();
+    for (const a of airports) airportByIdent.set(a.ident, a);
+
+    const primaryStroke = isDarkMap ? "#38bdf8" : "#2563eb";
+    const haloStroke = isDarkMap ? "rgba(56, 189, 248, 0.24)" : "rgba(37, 99, 235, 0.18)";
+    const activeStroke = isDarkMap ? "#7dd3fc" : "#1d4ed8";
+
+    // 1. Spherical great-circle flight arcs
+    for (const leg of legs) {
+      const a = airportByIdent.get(leg.from);
+      const b = airportByIdent.get(leg.to);
+      if (!a || !b) continue;
+      const pts = greatCirclePoints(a.lat, a.lon, b.lat, b.lon, 36);
+
+      // Soft outer halo
+      L.polyline(pts, {
+        color: haloStroke,
+        weight: Math.min(8, 4.5 + leg.count * 0.7),
+        lineCap: "round",
+        interactive: false,
+      }).addTo(group);
+
+      // Core geodesic arc
+      const baseWeight = Math.min(3.2, 1.8 + leg.count * 0.35);
+      const core = L.polyline(pts, {
+        color: primaryStroke,
+        weight: baseWeight,
+        opacity: 0.9,
+        lineCap: "round",
+      }).addTo(group);
+
+      // Wider invisible hit target for easy hover
+      const hit = L.polyline(pts, {
+        color: "transparent",
+        weight: 14,
+      }).addTo(group);
+
+      hit.on("mouseover", () => {
+        core.setStyle({ color: activeStroke, weight: baseWeight + 1.4, opacity: 1 });
+        setHoveredLeg(leg);
+      });
+      hit.on("mouseout", () => {
+        core.setStyle({ color: primaryStroke, weight: baseWeight, opacity: 0.9 });
+        setHoveredLeg(null);
+      });
     }
 
-    let minLat = Math.min(...airports.map((a) => a.lat));
-    let maxLat = Math.max(...airports.map((a) => a.lat));
-    let minLon = Math.min(...airports.map((a) => a.lon));
-    let maxLon = Math.max(...airports.map((a) => a.lon));
+    // 2. Airport pins + crisp ICAO labels
+    const showLabelsThreshold = airports.length <= 24;
+    for (let i = 0; i < airports.length; i++) {
+      const ap = airports[i];
+      const radius = Math.min(7.5, 4.5 + Math.sqrt(ap.visits) * 1.0);
 
-    // Give single-airport or tight-local flyers a clean regional frame (~2 degrees).
-    const latSpan = Math.max(maxLat - minLat, 1.8);
-    const lonSpan = Math.max(maxLon - minLon, 2.8);
-    const midLat = (minLat + maxLat) / 2;
-    const midLon = (minLon + maxLon) / 2;
-    const cosLat = Math.max(0.25, Math.cos((midLat * Math.PI) / 180));
+      const dot = L.circleMarker([ap.lat, ap.lon], {
+        radius,
+        fillColor: primaryStroke,
+        fillOpacity: 1,
+        color: isDarkMap ? "#0f172a" : "#ffffff",
+        weight: 2,
+      }).addTo(group);
 
-    minLat = midLat - latSpan * 0.65;
-    maxLat = midLat + latSpan * 0.65;
-    minLon = midLon - (lonSpan * 0.65) / cosLat;
-    maxLon = midLon + (lonSpan * 0.65) / cosLat;
+      dot.on("mouseover", () => {
+        dot.setStyle({ radius: radius + 2, fillColor: activeStroke });
+        setHoveredAirport(ap);
+      });
+      dot.on("mouseout", () => {
+        dot.setStyle({ radius, fillColor: primaryStroke });
+        setHoveredAirport(null);
+      });
+      dot.on("click", () => {
+        onSelectRef.current?.(ap.ident);
+      });
 
-    const effLonSpan = (maxLon - minLon) * cosLat;
-    const effLatSpan = maxLat - minLat;
-    const scale = Math.min((W - PAD * 2) / effLonSpan, (H - PAD * 2) / effLatSpan);
-    const offsetX = (W - effLonSpan * scale) / 2;
-    const offsetY = (H - effLatSpan * scale) / 2;
+      if (showLabelsThreshold || i < 12) {
+        const pillBg = isDarkMap
+          ? "rgba(15, 23, 42, 0.88)"
+          : "rgba(255, 255, 255, 0.92)";
+        const pillColor = isDarkMap ? "#f8fafc" : "#0f172a";
+        const pillBorder = isDarkMap
+          ? "rgba(148, 163, 184, 0.3)"
+          : "rgba(15, 23, 42, 0.14)";
 
-    return {
-      W,
-      H,
-      project: (lat: number, lon: number) => ({
-        x: offsetX + (lon - minLon) * cosLat * scale,
-        y: offsetY + (maxLat - lat) * scale,
-      }),
-    };
-  }, [airports]);
+        const labelMarker = L.marker([ap.lat, ap.lon], {
+          interactive: true,
+          keyboard: false,
+          icon: L.divIcon({
+            className: "aer-map-label",
+            html: `<div style="transform:translate(-50%,-155%);display:inline-flex;align-items:center;padding:1px 6px;border-radius:9999px;background:${pillBg};color:${pillColor};border:1px solid ${pillBorder};font-size:11px;font-weight:600;line-height:1.4;white-space:nowrap;box-shadow:0 1px 3px rgba(0,0,0,0.18);cursor:pointer;">${ap.ident}</div>`,
+            iconSize: [0, 0],
+            iconAnchor: [0, 0],
+          }),
+        }).addTo(group);
 
-  const airportByIdent = React.useMemo(() => {
-    const m = new Map<string, (typeof airports)[number]>();
-    for (const a of airports) m.set(a.ident, a);
-    return m;
-  }, [airports]);
+        labelMarker.on("mouseover", () => setHoveredAirport(ap));
+        labelMarker.on("mouseout", () => setHoveredAirport(null));
+        labelMarker.on("click", () => onSelectRef.current?.(ap.ident));
+      }
+    }
 
-  const activeLeg = legs.find((l) => `${l.from}-${l.to}` === hoveredLeg) ?? null;
-  const activeAp = hoveredAirport ? airportByIdent.get(hoveredAirport) ?? null : null;
+    // Fit map bounds neatly around the pilot's flown airports.
+    if (airports.length === 1) {
+      map.setView([airports[0].lat, airports[0].lon], 8, { animate: false });
+    } else {
+      const bounds = L.latLngBounds(airports.map((a) => [a.lat, a.lon] as [number, number]));
+      map.fitBounds(bounds, { padding: [64, 64], maxZoom: 8, animate: false });
+    }
+  }, [airports, legs, isDarkMap]);
 
   return (
     <div className="space-y-4">
-      {/* Stats row */}
+      {/* KPI strip */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <Card>
           <CardContent className="p-4">
@@ -124,214 +322,133 @@ export function RouteMapPanel({ routeMap, onSelectAirport }: RouteMapPanelProps)
         </Card>
       </div>
 
-      {/* Geodesic route canvas */}
-      <Card>
-        <CardHeader className="pb-2">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <CardTitle className="flex items-center gap-2 text-base">
-                <Compass className="size-4 text-primary" />
-                Career flight route map
-              </CardTitle>
-              <CardDescription>
-                Every airport and cross-country leg resolved from your logged ICAO identifiers.
-                Click any airport to filter your logbook.
-              </CardDescription>
-            </div>
-            {activeLeg ? (
+      {/* Interactive map card */}
+      <Card className="overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b px-5 py-3.5">
+          <div className="space-y-0.5">
+            <h2 className="text-sm font-semibold text-foreground">Career flight route map</h2>
+            <p className="text-xs text-muted-foreground">
+              Pan, zoom, hover legs for distance, or click any airport to filter your logbook.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {hoveredLeg ? (
               <Badge variant="secondary" className="tabular-nums">
-                {activeLeg.from} to {activeLeg.to} · {activeLeg.distanceNm.toFixed(1)} NM ·{" "}
-                {activeLeg.count} {activeLeg.count === 1 ? "leg" : "legs"}
+                {hoveredLeg.from} -&gt; {hoveredLeg.to} · {hoveredLeg.distanceNm.toFixed(1)} NM ·{" "}
+                {hoveredLeg.count} {hoveredLeg.count === 1 ? "leg" : "legs"}
               </Badge>
-            ) : activeAp ? (
+            ) : hoveredAirport ? (
               <Badge variant="secondary" className="tabular-nums">
-                {activeAp.ident} · {activeAp.name} ({activeAp.visits}{" "}
-                {activeAp.visits === 1 ? "flight" : "flights"})
+                {hoveredAirport.ident} · {hoveredAirport.name} ({hoveredAirport.visits}{" "}
+                {hoveredAirport.visits === 1 ? "flight" : "flights"})
               </Badge>
             ) : null}
+
+            {airports.length > 0 ? (
+              <>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-7 px-2.5 text-xs"
+                  onClick={() => setMapStyleOverride(isDarkMap ? "light" : "dark")}
+                >
+                  {isDarkMap ? (
+                    <>
+                      <Sun className="size-3.5" /> Light map
+                    </>
+                  ) : (
+                    <>
+                      <Moon className="size-3.5" /> Dark map
+                    </>
+                  )}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-7 px-2.5 text-xs"
+                  onClick={fitToRoutes}
+                >
+                  <LocateFixed className="size-3.5" /> Fit routes
+                </Button>
+              </>
+            ) : null}
           </div>
-        </CardHeader>
-        <CardContent>
-          {airports.length === 0 ? (
-            <div className="flex flex-col items-center justify-center rounded-xl border border-dashed bg-muted/20 py-14 text-center">
-              <Compass className="size-8 text-muted-foreground/60" />
-              <p className="mt-2 text-sm font-medium">No mapped airports yet</p>
-              <p className="mt-1 max-w-sm text-xs text-muted-foreground">
-                Add From and To ICAO codes (like KAPA and KCOS) on your flights to build your
-                interactive route map and nautical-mile totals.
-              </p>
-            </div>
-          ) : (
-            <div className="overflow-hidden rounded-xl border bg-slate-950 text-slate-100">
-              <svg
-                viewBox={`0 0 ${projection.W} ${projection.H}`}
-                className="block h-auto w-full select-none"
-                role="img"
-                aria-label="Career flight route map"
-              >
-                <defs>
-                  <pattern
-                    id="fl-map-grid"
-                    width="40"
-                    height="40"
-                    patternUnits="userSpaceOnUse"
-                  >
-                    <path
-                      d="M 40 0 L 0 0 0 40"
-                      fill="none"
-                      stroke="rgba(148,163,184,0.12)"
-                      strokeWidth="1"
-                    />
-                  </pattern>
-                  <radialGradient id="fl-map-glow" cx="50%" cy="50%" r="50%">
-                    <stop offset="0%" stopColor="rgba(56,189,248,0.18)" />
-                    <stop offset="100%" stopColor="rgba(15,23,42,0)" />
-                  </radialGradient>
-                </defs>
-                <rect width={projection.W} height={projection.H} fill="#0b1220" />
-                <rect width={projection.W} height={projection.H} fill="url(#fl-map-grid)" />
-                <rect width={projection.W} height={projection.H} fill="url(#fl-map-glow)" />
+        </div>
 
-                {/* Curved geodesic legs */}
-                {legs.map((leg) => {
-                  const a = airportByIdent.get(leg.from);
-                  const b = airportByIdent.get(leg.to);
-                  if (!a || !b) return null;
-                  const p1 = projection.project(a.lat, a.lon);
-                  const p2 = projection.project(b.lat, b.lon);
-                  const dx = p2.x - p1.x;
-                  const dy = p2.y - p1.y;
-                  const distPx = Math.hypot(dx, dy) || 1;
-                  const curve = Math.min(48, distPx * 0.16);
-                  const cx = (p1.x + p2.x) / 2 - (dy / distPx) * curve;
-                  const cy = (p1.y + p2.y) / 2 + (dx / distPx) * curve;
-                  const key = `${leg.from}-${leg.to}`;
-                  const isActive = hoveredLeg === key;
-                  return (
-                    <g key={key}>
-                      <path
-                        d={`M ${p1.x} ${p1.y} Q ${cx} ${cy} ${p2.x} ${p2.y}`}
-                        fill="none"
-                        stroke={isActive ? "#38bdf8" : "rgba(56,189,248,0.6)"}
-                        strokeWidth={isActive ? 3 : Math.min(2.6, 1.3 + leg.count * 0.35)}
-                        strokeLinecap="round"
-                      />
-                      <path
-                        d={`M ${p1.x} ${p1.y} Q ${cx} ${cy} ${p2.x} ${p2.y}`}
-                        fill="none"
-                        stroke="transparent"
-                        strokeWidth="12"
-                        className="cursor-pointer"
-                        onMouseEnter={() => setHoveredLeg(key)}
-                        onMouseLeave={() => setHoveredLeg(null)}
-                      />
-                    </g>
-                  );
-                })}
-
-                {/* Airport markers & labels */}
-                {airports.map((ap) => {
-                  const pt = projection.project(ap.lat, ap.lon);
-                  const r = Math.min(7.5, 4 + Math.sqrt(ap.visits) * 1.1);
-                  const isActive = hoveredAirport === ap.ident;
-                  return (
-                    <g
-                      key={ap.ident}
-                      className="cursor-pointer"
-                      onMouseEnter={() => setHoveredAirport(ap.ident)}
-                      onMouseLeave={() => setHoveredAirport(null)}
-                      onClick={() => onSelectAirport?.(ap.ident)}
-                    >
-                      <circle
-                        cx={pt.x}
-                        cy={pt.y}
-                        r={r + 4}
-                        fill={isActive ? "rgba(56,189,248,0.35)" : "rgba(56,189,248,0.16)"}
-                      />
-                      <circle
-                        cx={pt.x}
-                        cy={pt.y}
-                        r={r}
-                        fill={isActive ? "#f8fafc" : "#38bdf8"}
-                        stroke="#0b1220"
-                        strokeWidth="1.5"
-                      />
-                      <text
-                        x={pt.x}
-                        y={pt.y - r - 6}
-                        textAnchor="middle"
-                        fontSize="11"
-                        fontWeight="600"
-                        fill="#e2e8f0"
-                        style={{ pointerEvents: "none" }}
-                      >
-                        {ap.ident}
-                      </text>
-                    </g>
-                  );
-                })}
-              </svg>
-            </div>
-          )}
-        </CardContent>
+        {airports.length === 0 ? (
+          <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
+            <Compass className="size-7 text-muted-foreground/60" />
+            <p className="mt-2.5 text-sm font-medium">No mapped airports yet</p>
+            <p className="mt-1 max-w-sm text-xs text-muted-foreground">
+              Add From and To ICAO codes (like KAPA and KCOS) on your flights to build your
+              interactive route map and nautical-mile totals.
+            </p>
+          </div>
+        ) : (
+          <div
+            ref={containerRef}
+            className="h-[400px] w-full bg-slate-100 dark:bg-slate-950"
+            aria-label="Interactive career flight route map"
+          />
+        )}
       </Card>
 
-      {/* Top airports & legs */}
+      {/* Hairline summary lists for Airports visited & Top routes */}
       {airports.length > 0 ? (
         <div className="grid gap-4 md:grid-cols-2">
-          <Card>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-sm">Airports visited ({airports.length})</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-1.5">
+          <Card className="overflow-hidden">
+            <div className="border-b px-5 py-3">
+              <h3 className="text-sm font-semibold">Airports visited ({airports.length})</h3>
+            </div>
+            <ul className="divide-y">
               {airports.slice(0, 8).map((ap) => (
-                <button
-                  key={ap.ident}
-                  type="button"
-                  onClick={() => onSelectAirport?.(ap.ident)}
-                  className="flex w-full items-center justify-between rounded-md px-2 py-1.5 text-left text-xs transition-colors hover:bg-muted/60"
-                >
-                  <div className="min-w-0">
-                    <span className="font-semibold text-foreground">{ap.ident}</span>
-                    <span className="ml-2 truncate text-muted-foreground">{ap.name}</span>
-                  </div>
-                  <Badge variant="outline" className="shrink-0 tabular-nums text-[11px]">
-                    {ap.visits} {ap.visits === 1 ? "flight" : "flights"}
-                  </Badge>
-                </button>
+                <li key={ap.ident}>
+                  <button
+                    type="button"
+                    onClick={() => onSelectAirport?.(ap.ident)}
+                    className="flex w-full items-center justify-between gap-3 px-5 py-2.5 text-left text-xs transition-colors hover:bg-muted/40"
+                  >
+                    <div className="min-w-0 truncate">
+                      <span className="font-semibold text-foreground">{ap.ident}</span>
+                      <span className="ml-2 text-muted-foreground">{ap.name}</span>
+                    </div>
+                    <span className="shrink-0 tabular-nums text-muted-foreground">
+                      {ap.visits} {ap.visits === 1 ? "flight" : "flights"}
+                    </span>
+                  </button>
+                </li>
               ))}
-            </CardContent>
+            </ul>
           </Card>
 
-          <Card>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-sm">Top routes ({legs.length})</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-1.5">
-              {legs.length === 0 ? (
-                <p className="text-xs text-muted-foreground">
-                  Log flights between two distinct airports to track cross-country routes and
-                  nautical miles.
-                </p>
-              ) : (
-                legs.slice(0, 8).map((leg) => (
-                  <div
+          <Card className="overflow-hidden">
+            <div className="border-b px-5 py-3">
+              <h3 className="text-sm font-semibold">Top routes ({legs.length})</h3>
+            </div>
+            {legs.length === 0 ? (
+              <p className="px-5 py-4 text-xs text-muted-foreground">
+                Log flights between two distinct airports to track cross-country routes and
+                nautical miles.
+              </p>
+            ) : (
+              <ul className="divide-y">
+                {legs.slice(0, 8).map((leg) => (
+                  <li
                     key={`${leg.from}-${leg.to}`}
-                    className="flex items-center justify-between rounded-md px-2 py-1.5 text-xs"
+                    className="flex items-center justify-between gap-3 px-5 py-2.5 text-xs"
                   >
-                    <span className="font-medium">
-                      {leg.from} to {leg.to}
+                    <span className="font-medium text-foreground">
+                      {leg.from} -&gt; {leg.to}
                     </span>
-                    <div className="flex items-center gap-2 tabular-nums text-muted-foreground">
-                      <span>{leg.distanceNm.toFixed(1)} NM</span>
-                      <Badge variant="secondary" className="text-[11px]">
-                        {leg.count}x
-                      </Badge>
-                    </div>
-                  </div>
-                ))
-              )}
-            </CardContent>
+                    <span className="tabular-nums text-muted-foreground">
+                      {leg.distanceNm.toFixed(1)} NM · {leg.count}x
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </Card>
         </div>
       ) : null}

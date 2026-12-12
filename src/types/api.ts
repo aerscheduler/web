@@ -3215,7 +3215,9 @@ export type SearchEntityType =
   | "enrollment"
   | "endorsement"
   //The shop's jobs; the shop roles only (server utils/searchVisibility.ts).
-  | "workorder";
+  | "workorder"
+  //Personal career flight log entries (always scoped to the caller's own account).
+  | "flight_log";
 
 export interface SearchResult {
   type: SearchEntityType;

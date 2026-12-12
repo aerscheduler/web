@@ -956,6 +956,7 @@ function MyFlightLogPage() {
         open={editorOpen}
         onOpenChange={setEditorOpen}
         entry={editingEntry}
+        recentEntries={entries}
       />
 
       <FlightLogImportDialog open={importOpen} onOpenChange={setImportOpen} />

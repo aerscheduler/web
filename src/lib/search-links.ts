@@ -56,6 +56,7 @@ export const SEARCH_TYPE_LABEL: Record<SearchEntityType, string> = {
   enrollment: "Training records",
   endorsement: "Endorsements",
   workorder: "Work orders",
+  flight_log: "Flight log",
 };
 
 export const SEARCH_TYPE_ICON: Record<SearchEntityType, LucideIcon> = {
@@ -72,6 +73,7 @@ export const SEARCH_TYPE_ICON: Record<SearchEntityType, LucideIcon> = {
   enrollment: ClipboardList,
   endorsement: FileSignature,
   workorder: Hammer,
+  flight_log: BookOpen,
 };
 
 /**
@@ -86,6 +88,7 @@ export const SEARCH_TYPE_ORDER: SearchEntityType[] = [
   "person",
   "resource",
   "reservation",
+  "flight_log",
   // Next to squawks: both are the shop's, and a tail search wants its job beside its faults.
   "workorder",
   "squawk",
@@ -223,5 +226,10 @@ export function searchLinkFor(result: SearchResult, viewerOrgUserId: number | nu
       return isMine
         ? { to: "/me/training", search: { tab: "endorsements" } }
         : memberPage;
+
+    case "flight_log": {
+      const q = typeof result.params.q === "string" ? result.params.q.trim() : "";
+      return q ? { to: "/me/logbook", search: { q } } : { to: "/me/logbook" };
+    }
   }
 }

@@ -107,6 +107,12 @@ const TYPE_FILTERS: {
     keywords: ["flight", "flights", "reservation", "booking", "schedule", "dual", "solo", "instruction"],
   },
   {
+    type: "flight_log",
+    syntax: "logbook:",
+    description: "search personal flight log entries",
+    keywords: ["logbook", "log", "flight log", "tail", "route", "icao", "hours", "foreflight"],
+  },
+  {
     type: "workorder",
     syntax: "jobs:",
     description: "search work orders only",
@@ -378,7 +384,7 @@ export function CommandMenuSearch() {
   const search = useGlobalSearch(
     debouncedQuery,
     debouncedFilter ? { types: [debouncedFilter] } : undefined,
-    { enabled: open && !!organization }
+    { enabled: open }
   );
 
   const run = React.useCallback(

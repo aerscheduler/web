@@ -301,8 +301,24 @@ test.describe("Org-less Personal Pilot onboarding and standalone flight log", ()
     await page.goto("/");
     await page.waitForURL(/\/me\/logbook/, { timeout: 15_000 });
 
-    // End-to-end Personal Pilot OAuth 2.1 + MCP flow!
+    // Verify smart prefill populates last-flown tail when opening Log a flight again
+    await page.getByRole("button", { name: /^Log flight$/i }).click();
+    await expect(page.getByLabel("Tail / Ident")).toHaveValue("N442PP");
+    await page.keyboard.press("Escape");
+
+    // End-to-end Personal Pilot Global Search + OAuth 2.1 + MCP flow!
     const { base, token } = await loginApi(request, uniqueEmail, "PilotTest123!");
+    const searchRes = await request.get(`${base}/search`, {
+      headers: { Authorization: `Bearer ${token}` },
+      params: { q: "N442PP" },
+    });
+    expect(searchRes.ok()).toBeTruthy();
+    const searchJson = await searchRes.json();
+    expect(
+      (searchJson.data.results as Array<{ type: string; title: string }>).some(
+        (r) => r.type === "flight_log" && r.title.includes("N442PP")
+      )
+    ).toBe(true);
     const goalRes = await request.get(`${base}/me/faa-goal`, {
       headers: { Authorization: `Bearer ${token}` },
     });

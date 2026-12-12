@@ -7,6 +7,7 @@ import {
   type PendingFlightLogSignatureItem,
 } from "@/lib/flight-log";
 import { ApiError } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -30,6 +31,8 @@ export function PendingSignaturesPanel({
 }: {
   items: PendingFlightLogSignatureItem[];
 }) {
+  const { organization } = useAuth();
+  const pinRequired = organization?.preferences?.requirePinToSignOff !== false;
   const signMut = useSignFlightLogEntry();
   const [active, setActive] = React.useState<PendingFlightLogSignatureItem | null>(null);
   const [certNumber, setCertNumber] = React.useState(() => {
@@ -79,7 +82,7 @@ export function PendingSignaturesPanel({
         certificateNumber: trimmedCert,
         certificateExpiry: certExpiry.trim() || null,
         instructorRemarks: remarks.trim() || null,
-        pin: pin.trim() || null,
+        pin: pinRequired ? pin.trim() || null : null,
       });
       toast.success(`Signed ${active.studentName}'s flight log entry.`);
       setActive(null);
@@ -206,18 +209,20 @@ export function PendingSignaturesPanel({
               />
             </div>
 
-            <div className="space-y-1">
-              <Label htmlFor="cfi-pin">4-character sign-off PIN (if configured)</Label>
-              <Input
-                id="cfi-pin"
-                type="password"
-                maxLength={4}
-                autoComplete="off"
-                placeholder="••••"
-                value={pin}
-                onChange={(e) => setPin(e.target.value)}
-              />
-            </div>
+            {pinRequired ? (
+              <div className="space-y-1">
+                <Label htmlFor="cfi-pin">4-character sign-off PIN</Label>
+                <Input
+                  id="cfi-pin"
+                  type="password"
+                  maxLength={4}
+                  autoComplete="off"
+                  placeholder="••••"
+                  value={pin}
+                  onChange={(e) => setPin(e.target.value)}
+                />
+              </div>
+            ) : null}
 
             <DialogFooter className="gap-2">
               <Button type="button" variant="outline" onClick={() => setActive(null)}>

@@ -1079,15 +1079,97 @@ export type ResourceFileCategory =
 
 export type ResourceFileVisibility = "bookers" | "staff";
 
+export type ResourceFileExpiryStatus = "expired" | "expiring_soon" | "current";
+
 export interface ResourceFile {
   id: number;
   createdAt: string;
   category: ResourceFileCategory;
   visibility: ResourceFileVisibility;
   label: string | null;
+  /** Optional renewal/expiration date (ISO string) for registration, insurance, etc. */
+  expiresAt?: string | null;
+  /** Optional staff notes about the document. */
+  notes?: string | null;
+  /** Server-derived expiry status when `expiresAt` is set. */
+  expiryStatus?: ResourceFileExpiryStatus | null;
   /** Shown to the aircraft's owners in their portal. Only ever true on a customer's aircraft. */
   ownerVisible?: boolean;
   fileUrls: string[];
+}
+
+export type AircraftExpenseCategory =
+  | "fuel"
+  | "hangar"
+  | "insurance"
+  | "maintenance"
+  | "annual"
+  | "tie_down"
+  | "avionics"
+  | "oil_supplies"
+  | "financing"
+  | "taxes_registration"
+  | "other";
+
+export type AircraftExpenseCostType = "variable" | "fixed";
+
+export type AircraftExpenseSplitMode = "none" | "equal_owners" | "custom";
+
+export interface AircraftExpense {
+  id: number;
+  createdAt: string;
+  updatedAt: string;
+  resourceId: number;
+  category: AircraftExpenseCategory;
+  costType: AircraftExpenseCostType;
+  amountCents: number;
+  currency: string;
+  incurredAt: string;
+  vendor: string | null;
+  description: string | null;
+  /** Deci-hours (tenths of an hour) at the time of the expense. */
+  hobbsAtExpense: number | null;
+  /** Deci-hours (tenths of an hour) at the time of the expense. */
+  tachAtExpense: number | null;
+  /** Deci-gallons (tenths of a gallon) for fuel purchases. */
+  gallons: number | null;
+  splitMode: AircraftExpenseSplitMode;
+  receiptFileUrls: string[];
+  recordedBy?: {
+    id: number;
+    user?: { id: number; name: string } | null;
+  } | null;
+}
+
+export interface AircraftExpenseCategoryBreakdown {
+  category: AircraftExpenseCategory | string;
+  costType: AircraftExpenseCostType;
+  totalCents: number;
+  count: number;
+}
+
+export interface AircraftExpenseSummary {
+  resourceId: number;
+  startDate: string | null;
+  endDate: string | null;
+  totalExpensesCents: number;
+  fixedExpensesCents: number;
+  variableExpensesCents: number;
+  expenseCount: number;
+  byCategory: AircraftExpenseCategoryBreakdown[];
+  /** Decimal flight hours flown in the selected window. */
+  hoursFlown: number;
+  costPerHourCents: number | null;
+  fixedPerHourCents: number | null;
+  variablePerHourCents: number | null;
+  /** Decimal gallons purchased in the selected window. */
+  totalGallons: number;
+  avgFuelPricePerGallonCents: number | null;
+  revenueBilledCents: number;
+  netProfitCents: number;
+  profitPerHourCents: number | null;
+  ownerCount: number;
+  equalOwnerShareCents: number | null;
 }
 
 export interface ResourceType {
@@ -1701,10 +1783,31 @@ export interface MaintenanceComplianceRecord {
   methodOfCompliance: string;
   /** Object keys for attached evidence, a logbook photograph or a scanned 8130-3. */
   fileUrls: string[];
+  /** AC 120-78B SHA-256 hex digest over canonical compliance fields, or null for legacy rows. */
+  recordHash?: string | null;
+  /** Server-side verification result against `recordHash`: true, false, or null for legacy rows. */
+  integrityVerified?: boolean | null;
   resource?: Resource;
   signedOffBy?: OrganizationUser | null;
   /** The inspection this record signed off. On list rows. */
   reminderId?: number;
+}
+
+export interface ComplianceExportAircraft {
+  id: number;
+  tailNumber: string | null;
+  make: string | null;
+  model: string | null;
+}
+
+export interface ComplianceExportBundle {
+  generatedAt: string;
+  organization: { id: number; name: string };
+  aircraft: ComplianceExportAircraft | null;
+  standard: string;
+  recordCount: number;
+  verifiedCount: number;
+  records: MaintenanceComplianceRecord[];
 }
 
 /** The rule a reminder repeats on. One template spans many aircraft. */

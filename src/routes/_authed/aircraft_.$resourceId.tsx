@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   Ban,
   CalendarClock,
+  DollarSign,
   FileText,
   Fuel,
   Gauge,
@@ -54,6 +55,7 @@ import { AircraftPhoto } from "@/components/aircraft/detail/aircraft-photo";
 import { ResourceWorkOrders, WorkOrdersIcon } from "@/components/aircraft/detail/resource-work-orders";
 import { ResourceHistory } from "@/components/aircraft/detail/resource-history";
 import { ResourceInvoices } from "@/components/aircraft/detail/resource-invoices";
+import { ResourceExpenses } from "@/components/aircraft/detail/resource-expenses";
 import { ResourceAds } from "@/components/aircraft/detail/resource-ads";
 import { useCurrentJobs } from "@/features/queries";
 import { DateRangePicker } from "@/components/billing/date-range-picker";
@@ -226,6 +228,8 @@ function sectionsFor(
     //The ADs that name it, for the people who sign maintenance off, when the organization
     //turned on Find the ADs for our aircraft in Settings. Off means nobody asked for the list.
     ...(opts.isPlane && opts.mayOpenWorkOrders && opts.adsTab ? [{ value: "ads", label: "ADs", icon: ShieldCheck }] : []),
+    //Operating & fixed costs per tail. Staff and technicians (matches server canManageExpenses).
+    ...(opts.isPlane && access.maintenance ? [{ value: "expenses", label: "Expenses", icon: DollarSign }] : []),
     //Every bill tied to it. Admin only, like every organization-wide invoice list.
     ...(opts.isPlane && access.money ? [{ value: "invoices", label: "Invoices", icon: Receipt }] : []),
   ];
@@ -521,6 +525,10 @@ function ResourceBody({ resource }: { resource: Resource }) {
           {active === "ads" && <ResourceAds resource={resource} initialAd={openAd} onEditAircraft={access.manage ? () => setEditing(true) : undefined} />}
 
           {active === "history" && <ResourceHistory resourceId={resource.id} mayOpenWorkOrders={canOpenWorkOrders(roles)} />}
+
+          {active === "expenses" && plane && access.maintenance && (
+            <ResourceExpenses resource={resource} />
+          )}
 
           {active === "invoices" && access.money && <ResourceInvoices resourceId={resource.id} isShop={isShop} />}
 

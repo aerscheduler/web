@@ -1,12 +1,17 @@
+import { useState } from "react";
 import {
   CalendarClock,
+  Check,
+  Copy,
   FileText,
   Gauge,
   Lock,
   Paperclip,
   PlaneTakeoff,
+  ShieldAlert,
   ShieldCheck,
 } from "lucide-react";
+import { toast } from "sonner";
 import type { MaintenanceComplianceRecord } from "@/types/api";
 import { resourceLabel } from "@/types/api";
 import { formatDate } from "@/lib/utils";
@@ -15,8 +20,80 @@ import { DetailPanel } from "@/components/detail-panel";
 import { SquawkAttachments } from "@/components/maintenance/squawk-attachments";
 import { SheetDetailField, SheetDetailFields } from "@/components/sheet-detail-field";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 
 const STAMP = "MMM d, yyyy 'at' h:mm a";
+
+function truncateHash(hash: string): string {
+  if (hash.length <= 24) return hash;
+  return `${hash.slice(0, 12)}...${hash.slice(-8)}`;
+}
+
+function ComplianceIntegrityBlock({ record }: { record: MaintenanceComplianceRecord }) {
+  const [copied, setCopied] = useState(false);
+
+  async function copyDigest() {
+    if (!record.recordHash) return;
+    try {
+      await navigator.clipboard.writeText(record.recordHash);
+      setCopied(true);
+      toast.success("SHA-256 digest copied.");
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      toast.error("Could not copy digest to clipboard.");
+    }
+  }
+
+  return (
+    <div
+      className="rounded-lg border border-border bg-muted/30 p-3"
+      data-testid="compliance-integrity-block"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+          FAA AC 120-78B integrity
+        </span>
+        {record.integrityVerified === true ? (
+          <Badge variant="success">
+            <ShieldCheck className="size-3" />
+            SHA-256 Verified
+          </Badge>
+        ) : record.integrityVerified === false ? (
+          <Badge variant="danger">
+            <ShieldAlert className="size-3" />
+            Integrity mismatch
+          </Badge>
+        ) : (
+          <Badge variant="outline">Pre-hash legacy record</Badge>
+        )}
+      </div>
+      {record.recordHash ? (
+        <div className="mt-2 flex items-center justify-between gap-2">
+          <code
+            className="min-w-0 truncate font-mono text-[11px] text-muted-foreground"
+            title={record.recordHash}
+          >
+            {truncateHash(record.recordHash)}
+          </code>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-7 shrink-0 px-2 text-xs"
+            onClick={() => void copyDigest()}
+          >
+            {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
+            {copied ? "Copied" : "Copy hash"}
+          </Button>
+        </div>
+      ) : (
+        <p className="mt-1.5 text-xs text-muted-foreground">
+          Recorded before SHA-256 integrity digests were enabled.
+        </p>
+      )}
+    </div>
+  );
+}
 
 /**
  * One signed-off inspection, in full.
@@ -128,6 +205,8 @@ export function ComplianceRecordSheet({
               </SheetDetailField>
             )}
           </SheetDetailFields>
+
+          <ComplianceIntegrityBlock record={record} />
         </div>
       )}
     </DetailPanel>

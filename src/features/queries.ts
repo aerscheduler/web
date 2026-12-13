@@ -4,7 +4,20 @@ import { api, apiList, apiRaw, ApiError, raw, type PaginationMeta } from "@/lib/
 import { track } from "@/lib/analytics";
 import { isOutsideOwnerSync, useAuth } from "@/lib/auth";
 import type { Paged, PagingState } from "@/lib/paging";
-import type { AircraftHistoryEntry, AircraftHistoryKind, AircraftInvoice, CustomerFile, OrganizationBillingCurrency, OwnFile } from "@/types/api";
+import type {
+  AircraftExpense,
+  AircraftExpenseCategory,
+  AircraftExpenseCostType,
+  AircraftExpenseSplitMode,
+  AircraftExpenseSummary,
+  AircraftHistoryEntry,
+  AircraftHistoryKind,
+  AircraftInvoice,
+  ComplianceExportBundle,
+  CustomerFile,
+  OrganizationBillingCurrency,
+  OwnFile,
+} from "@/types/api";
 import { setActiveBillingCurrency } from "@/lib/billing-currency";
 import type { InvoiceFile } from "@/types/api";
 import { outstandingHolds } from "@/lib/outstanding-holds";
@@ -4162,6 +4175,8 @@ export function useCreateResourceFiles() {
       category: string;
       visibility?: string;
       label?: string;
+      expiresAt?: string | null;
+      notes?: string | null;
       /** A customer's aircraft only: show it to the aircraft's owners. */
       ownerVisible?: boolean;
       files: File[];
@@ -4174,6 +4189,8 @@ export function useCreateResourceFiles() {
             category: input.category,
             visibility: input.visibility,
             label: input.label,
+            expiresAt: input.expiresAt,
+            notes: input.notes,
             ownerVisible: input.ownerVisible,
             fileNames: input.files.map((f) => f.name),
           },
@@ -4197,6 +4214,8 @@ export function useUpdateResourceFile() {
       fileId: number;
       visibility?: string;
       label?: string;
+      expiresAt?: string | null;
+      notes?: string | null;
       category?: string;
       ownerVisible?: boolean;
     }) =>
@@ -4205,6 +4224,8 @@ export function useUpdateResourceFile() {
         body: {
           visibility: input.visibility,
           label: input.label,
+          expiresAt: input.expiresAt,
+          notes: input.notes,
           category: input.category,
           ownerVisible: input.ownerVisible,
         },
@@ -4224,6 +4245,161 @@ export function useDeleteResourceFile() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["resource-files"] });
       void qc.invalidateQueries({ queryKey: ["resources"] });
+    },
+  });
+}
+
+export interface AircraftExpenseListFilter {
+  category?: AircraftExpenseCategory | "";
+  costType?: AircraftExpenseCostType | "";
+  startDate?: string;
+  endDate?: string;
+  q?: string;
+}
+
+export function useAircraftExpenses(
+  resourceId: number | null,
+  paging: PagingState,
+  filter?: AircraftExpenseListFilter,
+  opts?: QueryOpts
+) {
+  const cleanFilter: Record<string, unknown> = {};
+  if (filter?.category) cleanFilter.category = filter.category;
+  if (filter?.costType) cleanFilter.costType = filter.costType;
+  if (filter?.startDate) cleanFilter.startDate = filter.startDate;
+  if (filter?.endDate) cleanFilter.endDate = filter.endDate;
+  if (filter?.q?.trim()) cleanFilter.q = filter.q.trim();
+
+  return usePagedList<AircraftExpense>(
+    ["aircraft-expenses", resourceId],
+    `/resources/${resourceId}/expenses`,
+    paging,
+    cleanFilter,
+    {
+      ...opts,
+      enabled: (opts?.enabled ?? true) && resourceId != null,
+    }
+  );
+}
+
+export function useAircraftExpenseSummary(
+  resourceId: number | null,
+  range?: { startDate?: string; endDate?: string },
+  opts?: QueryOpts
+) {
+  return useQuery({
+    queryKey: ["aircraft-expense-summary", resourceId, range?.startDate ?? null, range?.endDate ?? null],
+    queryFn: () =>
+      api<AircraftExpenseSummary>(`/resources/${resourceId}/expenses/summary`, {
+        query: {
+          startDate: range?.startDate,
+          endDate: range?.endDate,
+        },
+      }),
+    enabled: (opts?.enabled ?? true) && resourceId != null,
+  });
+}
+
+export interface AircraftExpenseMutationInput {
+  resourceId: number;
+  category: AircraftExpenseCategory;
+  costType?: AircraftExpenseCostType;
+  amountCents: number;
+  incurredAt: string;
+  vendor?: string | null;
+  description?: string | null;
+  hobbsAtExpense?: number | null;
+  tachAtExpense?: number | null;
+  gallons?: number | null;
+  splitMode?: AircraftExpenseSplitMode;
+  files?: File[];
+}
+
+export function useCreateAircraftExpense() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (input: AircraftExpenseMutationInput) => {
+      const files = input.files ?? [];
+      const res = await apiRaw<{ data: AircraftExpense; uploadUrls?: PresignedPost[] }>(
+        `/resources/${input.resourceId}/expenses`,
+        {
+          method: "POST",
+          body: {
+            category: input.category,
+            costType: input.costType,
+            amountCents: input.amountCents,
+            incurredAt: input.incurredAt,
+            vendor: input.vendor,
+            description: input.description,
+            hobbsAtExpense: input.hobbsAtExpense,
+            tachAtExpense: input.tachAtExpense,
+            gallons: input.gallons,
+            splitMode: input.splitMode,
+            ...(files.length ? { fileNames: files.map((f) => f.name) } : {}),
+          },
+        }
+      );
+      const uploadError = files.length
+        ? await uploadSquawkAttachments(res.uploadUrls, files)
+        : null;
+      return { data: res.data, uploadError };
+    },
+    onSuccess: (_res, input) => {
+      void qc.invalidateQueries({ queryKey: ["aircraft-expenses", input.resourceId] });
+      void qc.invalidateQueries({ queryKey: ["aircraft-expense-summary", input.resourceId] });
+    },
+  });
+}
+
+export function useUpdateAircraftExpense() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (
+      input: Partial<Omit<AircraftExpenseMutationInput, "resourceId">> & {
+        resourceId: number;
+        expenseId: number;
+      }
+    ) => {
+      const files = input.files ?? [];
+      const res = await apiRaw<{ data: AircraftExpense; uploadUrls?: PresignedPost[] }>(
+        `/resources/${input.resourceId}/expenses/${input.expenseId}`,
+        {
+          method: "PATCH",
+          body: {
+            category: input.category,
+            costType: input.costType,
+            amountCents: input.amountCents,
+            incurredAt: input.incurredAt,
+            vendor: input.vendor,
+            description: input.description,
+            hobbsAtExpense: input.hobbsAtExpense,
+            tachAtExpense: input.tachAtExpense,
+            gallons: input.gallons,
+            splitMode: input.splitMode,
+            ...(files.length ? { fileNames: files.map((f) => f.name) } : {}),
+          },
+        }
+      );
+      const uploadError = files.length
+        ? await uploadSquawkAttachments(res.uploadUrls, files)
+        : null;
+      return { data: res.data, uploadError };
+    },
+    onSuccess: (_res, input) => {
+      void qc.invalidateQueries({ queryKey: ["aircraft-expenses", input.resourceId] });
+      void qc.invalidateQueries({ queryKey: ["aircraft-expense-summary", input.resourceId] });
+    },
+  });
+}
+
+export function useDeleteAircraftExpense() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { resourceId: number; expenseId: number }) =>
+      api(`/resources/${input.resourceId}/expenses/${input.expenseId}`, { method: "DELETE" }),
+    onSuccess: (_res, input) => {
+      void qc.invalidateQueries({ queryKey: ["aircraft-expenses", input.resourceId] });
+      void qc.invalidateQueries({ queryKey: ["aircraft-expense-summary", input.resourceId] });
     },
   });
 }
@@ -4683,6 +4859,23 @@ export function useComplianceRecord(id: number | null, opts?: QueryOpts) {
     queryFn: () => api<MaintenanceComplianceRecord>(`/maintenance/compliance/${id}`),
     enabled: id != null,
     ...opts,
+  });
+}
+
+export function fetchComplianceExportBundle(params?: {
+  resourceId?: number | number[];
+  q?: string;
+  startDate?: string;
+  endDate?: string;
+}): Promise<ComplianceExportBundle> {
+  return apiRaw<ComplianceExportBundle>("/maintenance/compliance/export", {
+    query: {
+      format: "json",
+      resourceId: params?.resourceId,
+      q: params?.q?.trim() || undefined,
+      startDate: params?.startDate,
+      endDate: params?.endDate,
+    },
   });
 }
 

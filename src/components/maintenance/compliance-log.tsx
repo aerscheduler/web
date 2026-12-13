@@ -1,21 +1,29 @@
+import { useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
-import { DocsHint } from "@/components/docs-hint";
-import { Paperclip } from "lucide-react";
-import type { MaintenanceComplianceRecord } from "@/types/api";
+import { Download, Paperclip, Printer } from "lucide-react";
+import { toast } from "sonner";
+import type { ComplianceExportBundle, MaintenanceComplianceRecord } from "@/types/api";
 import { resourceLabel } from "@/types/api";
 import {
+  fetchComplianceExportBundle,
   pageRows,
   useComplianceRecord,
   useComplianceRecordsPage,
   type ComplianceListFilter,
 } from "@/features/queries";
+import { apiBlob } from "@/lib/api";
+import { useAuth } from "@/lib/auth";
+import { canSeeShop } from "@/lib/permissions";
 import { usePaging } from "@/lib/paging";
 import { formatDate } from "@/lib/utils";
 import { fromDeciHours, SOURCE_TYPE_LABELS, sourceBadge } from "@/lib/maintenance";
 import { DataTable } from "@/components/data-table";
+import { DocsHint } from "@/components/docs-hint";
 import { EmptyState, ErrorState, TableSkeleton } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { ComplianceBinderDialog } from "@/components/maintenance/compliance-binder-dialog";
 import { ComplianceRecordSheet } from "@/components/maintenance/compliance-record-sheet";
 
 /**
@@ -58,8 +66,70 @@ export function ComplianceLog({
   //endpoint was already built for this; it just was not called.
   const onPage = rows.find((r) => r.id === openId) ?? null;
   const fetched = useComplianceRecord(openId != null && !onPage ? openId : null);
+  const { roles } = useAuth();
+  const canExport = canSeeShop(roles);
   const openRecord = onPage ?? fetched.data ?? null;
   const filtering = !!q || !!resourceId?.length;
+  const activeResourceIds = resourceId?.length ? resourceId : undefined;
+  const activeSearch = q?.trim() || undefined;
+
+  const [exportingCsv, setExportingCsv] = useState(false);
+  const [binderOpen, setBinderOpen] = useState(false);
+  const [binderLoading, setBinderLoading] = useState(false);
+  const [binderError, setBinderError] = useState<string | null>(null);
+  const [binderBundle, setBinderBundle] = useState<ComplianceExportBundle | null>(null);
+
+  async function handleExportCsv() {
+    setExportingCsv(true);
+    try {
+      const { blob, contentDisposition } = await apiBlob("/maintenance/compliance/export", {
+        query: {
+          format: "csv",
+          resourceId: activeResourceIds,
+          q: activeSearch,
+        },
+        accept: "text/csv, text/plain;q=0.9, */*;q=0.8",
+      });
+      const match = /filename="?([^";]+)"?/.exec(contentDisposition ?? "");
+      const filename = match?.[1] ?? "aerscheduler-maintenance-records.csv";
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 0);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not export compliance CSV.");
+    } finally {
+      setExportingCsv(false);
+    }
+  }
+
+  async function loadBinder() {
+    setBinderLoading(true);
+    setBinderError(null);
+    try {
+      const bundle = await fetchComplianceExportBundle({
+        resourceId: activeResourceIds,
+        q: activeSearch,
+      });
+      setBinderBundle(bundle);
+    } catch (err) {
+      setBinderBundle(null);
+      setBinderError(
+        err instanceof Error ? err.message : "Could not load the compliance binder."
+      );
+    } finally {
+      setBinderLoading(false);
+    }
+  }
+
+  function handleOpenBinder() {
+    setBinderOpen(true);
+    void loadBinder();
+  }
 
   if (listQ.isLoading) {
     return (
@@ -100,11 +170,32 @@ export function ComplianceLog({
       {/* SAID HERE, not in a footnote. A school that believes this log IS their AD status is
           the one failure in this feature that could actually hurt somebody. Since the AD library
           (2026-10-16) the status is Fleet ADs and the AD status report; this log is the history. */}
-      <p className="flex shrink-0 items-center gap-1.5 px-0.5 pb-2 text-xs text-muted-foreground">
-        Every inspection signed off here, newest first. This is the history; which ADs apply to
-        each aircraft is in Fleet ADs and the AD status report.
-        <DocsHint topic="compliance-log-scope" />
-      </p>
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-0.5 pb-2">
+        <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          Every inspection signed off here, newest first. This is the history; which ADs apply to
+          each aircraft is in Fleet ADs and the AD status report.
+          <DocsHint topic="compliance-log-scope" />
+        </p>
+        {canExport && (
+          <div className="flex shrink-0 items-center gap-1.5">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={exportingCsv}
+              onClick={() => void handleExportCsv()}
+            >
+              <Download className="size-3.5" />
+              {exportingCsv ? "Exporting..." : "Export CSV"}
+            </Button>
+            <Button type="button" variant="outline" size="sm" onClick={handleOpenBinder}>
+              <Printer className="size-3.5" />
+              Print 91.417 Binder
+            </Button>
+            <DocsHint topic="compliance-export" />
+          </div>
+        )}
+      </div>
       <DataTable
         fill
         columns={COLUMNS}
@@ -141,6 +232,19 @@ export function ComplianceLog({
         open={openId != null}
         onOpenChange={(o) => !o && onOpenId(null)}
       />
+
+      {canExport && (
+        <ComplianceBinderDialog
+          bundle={binderBundle}
+          loading={binderLoading}
+          error={binderError}
+          filteredAircraftCount={resourceId?.length ?? 0}
+          searchQuery={activeSearch}
+          open={binderOpen}
+          onOpenChange={setBinderOpen}
+          onRetry={() => void loadBinder()}
+        />
+      )}
     </div>
   );
 }

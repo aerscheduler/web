@@ -1007,6 +1007,24 @@ export const DOCS_TOPICS = {
       "This path is for a tail you already have. You become owner, admin and renter, not a student, and the hourly rate can stay at zero.",
     href: "getting-started/set-up-a-privately-owned-airplane",
   },
+  "aircraft-expenses": {
+    title: "Aircraft expenses",
+    summary:
+      "Record fuel, hangar, insurance, annuals and repairs per tail to see fixed vs. variable cost per flight hour, equal partner shares, and per-tail profit. Hidden from students and renters.",
+    href: "billing/track-aircraft-expenses",
+  },
+  "paper-expiry": {
+    title: "Expiration date",
+    summary:
+      "Optional renewal date for FAA registration or annual insurance policies. Papers due within 30 days show Expiring soon; past-due papers show Expired.",
+    href: "maintenance/aircraft-papers#expiration-dates-on-aircraft-papers",
+  },
+  "compliance-export": {
+    title: "AC 120-78B compliance export",
+    summary:
+      "Every signed compliance record stores a tamper-evident SHA-256 digest and mechanic certificate details. Export CSV or print a 14 CFR 91.417 maintenance binder anytime for FAA inspections or independent backups.",
+    href: "maintenance/sign-off-an-inspection#keeping-a-compliance-record-faa-ac-120-78b",
+  },
 } satisfies Record<string, DocsTopic>;
 
 export type DocsTopicKey = keyof typeof DOCS_TOPICS;

@@ -237,8 +237,12 @@ function errorCode(parsed: unknown): string | null {
   return null;
 }
 
-export async function raw(path: string, opts: ApiOptions): Promise<{ status: number; body: unknown }> {
-  const headers = new Headers({ Accept: "application/json" });
+function buildApiRequest(
+  path: string,
+  opts: ApiOptions,
+  accept: string
+): { url: string; token: string | null; init: RequestInit } {
+  const headers = new Headers({ Accept: accept });
   const token = opts.anonymous ? null : getToken();
   if (token) headers.set("Authorization", `Bearer ${token}`);
 
@@ -276,36 +280,42 @@ export async function raw(path: string, opts: ApiOptions): Promise<{ status: num
     bodyInit = JSON.stringify(opts.body);
   }
 
-  const res = await fetch(url, {
-    method: opts.method ?? "GET",
-    headers,
-    body: bodyInit,
-    signal: opts.signal,
-    ...(opts.withCredentials ? { credentials: "include" as const } : {}),
-  });
+  return {
+    url,
+    token,
+    init: {
+      method: opts.method ?? "GET",
+      headers,
+      body: bodyInit,
+      signal: opts.signal,
+      ...(opts.withCredentials ? { credentials: "include" as const } : {}),
+    },
+  };
+}
 
-  if (res.status === 204) {
-    trackAction(opts.method, path, res.status, true);
-    return { status: 204, body: undefined };
+function parseResponseText(text: string): unknown {
+  if (!text) return undefined;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
   }
+}
 
-  const text = await res.text();
-  let parsed: unknown = undefined;
-  if (text) {
-    try {
-      parsed = JSON.parse(text);
-    } catch {
-      parsed = text;
-    }
-  }
-
+async function handleApiFailure(
+  res: Response,
+  parsed: unknown,
+  token: string | null,
+  method: string | undefined,
+  path: string
+): Promise<never> {
   // The demo sandbox this tab was in has been rebuilt or retired, so every id in
   // the token now points at a deleted row. Handled before the 401 path and kept
   // separate from it on purpose: this is not a dead session to sign out of, it is
   // a sandbox to replace, and the two need different offers.
   if (res.status === 410 && errorCode(parsed) === "DEMO_ENDED") {
     onDemoEnded?.();
-    trackAction(opts.method, path, res.status, false, actionErrorMessage(parsed));
+    trackAction(method, path, res.status, false, actionErrorMessage(parsed));
     throw new ApiError(410, "This demo has ended. Start a new one to keep exploring.", parsed);
   }
 
@@ -320,7 +330,7 @@ export async function raw(path: string, opts: ApiOptions): Promise<{ status: num
   // valid, so signing them out would strand them at the login screen with the
   // same problem and no way to reach the fix.
   if (res.status === 403 && errorCode(parsed) === "email_not_verified") {
-    trackAction(opts.method, path, res.status, false, actionErrorMessage(parsed));
+    trackAction(method, path, res.status, false, actionErrorMessage(parsed));
     const here = typeof window !== "undefined" ? window.location.pathname : "";
     if (
       typeof window !== "undefined" &&
@@ -336,25 +346,61 @@ export async function raw(path: string, opts: ApiOptions): Promise<{ status: num
   // An unauthenticated 401 (a wrong password on login) must fall through so the
   // server's real message ("Invalid email or password") is what gets shown.
   if (res.status === 401 && token && (await tokenIsDead(token))) {
-    trackAction(opts.method, path, res.status, false, actionErrorMessage(parsed));
+    trackAction(method, path, res.status, false, actionErrorMessage(parsed));
     expireSession(token);
     throw new ApiError(401, "Your session has expired. Please sign in again.");
   }
 
+  let msg = `Request failed (${res.status})`;
+  if (parsed && typeof parsed === "object" && "message" in parsed) {
+    const m = (parsed as Record<string, unknown>).message;
+    if (typeof m === "string") msg = m;
+  } else if (typeof parsed === "string" && parsed) {
+    msg = parsed;
+  }
+  trackAction(method, path, res.status, false, actionErrorMessage(parsed));
+  throw new ApiError(res.status, msg, parsed);
+}
+
+export async function raw(path: string, opts: ApiOptions): Promise<{ status: number; body: unknown }> {
+  const { url, token, init } = buildApiRequest(path, opts, "application/json");
+  const res = await fetch(url, init);
+
+  if (res.status === 204) {
+    trackAction(opts.method, path, res.status, true);
+    return { status: 204, body: undefined };
+  }
+
+  const parsed = parseResponseText(await res.text());
+
   if (!res.ok) {
-    let msg = `Request failed (${res.status})`;
-    if (parsed && typeof parsed === "object" && "message" in parsed) {
-      const m = (parsed as Record<string, unknown>).message;
-      if (typeof m === "string") msg = m;
-    } else if (typeof parsed === "string" && parsed) {
-      msg = parsed;
-    }
-    trackAction(opts.method, path, res.status, false, actionErrorMessage(parsed));
-    throw new ApiError(res.status, msg, parsed);
+    await handleApiFailure(res, parsed, token, opts.method, path);
   }
 
   trackAction(opts.method, path, res.status, true);
   return { status: res.status, body: parsed };
+}
+
+/**
+ * Authenticated download returning a Blob + Content-Disposition header, reusing the exact
+ * same auth headers, timezone/client metadata, and 401/403/410 interceptors as `api()`.
+ */
+export async function apiBlob(
+  path: string,
+  opts: ApiOptions & { accept?: string } = {}
+): Promise<{ blob: Blob; contentDisposition: string | null }> {
+  const { accept = "*/*", ...apiOpts } = opts;
+  const { url, token, init } = buildApiRequest(path, apiOpts, accept);
+  const res = await fetch(url, init);
+
+  if (!res.ok) {
+    const parsed = parseResponseText(await res.text());
+    await handleApiFailure(res, parsed, token, apiOpts.method, path);
+  }
+
+  trackAction(apiOpts.method, path, res.status, true);
+  const blob = await res.blob();
+  return { blob, contentDisposition: res.headers.get("Content-Disposition") };
 }
 
 /**

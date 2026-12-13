@@ -1,7 +1,13 @@
-import { useMemo, useState } from "react";
-import { FileText, Plus, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { FileText, Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
-import type { Resource, ResourceFile, ResourceFileCategory } from "@/types/api";
+import type {
+  Resource,
+  ResourceFile,
+  ResourceFileCategory,
+  ResourceFileExpiryStatus,
+} from "@/types/api";
+import { formatDate } from "@/lib/utils";
 import {
   useCreateResourceFiles,
   useDeleteResourceFile,
@@ -22,6 +28,7 @@ import {
   Sheet,
   SheetContent,
   SheetDescription,
+  SheetFooter,
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
@@ -84,6 +91,173 @@ const CATEGORY_ORDER: ResourceFileCategory[] = [
   "other",
 ];
 
+export interface PaperExpiryPresentation {
+  status: ResourceFileExpiryStatus;
+  badgeVariant: "danger" | "warning" | null;
+  label: string;
+  dateText: string;
+}
+
+/**
+ * Formats an ISO date string as a local calendar date (avoiding UTC-midnight
+ * off-by-one shifts in western time zones).
+ */
+export function formatPaperExpiryDate(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const day = iso.slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+    return formatDate(day, "MMM d, yyyy", "");
+  }
+  return formatDate(iso, "MMM d, yyyy", "");
+}
+
+/**
+ * Derives the display badge/label for a paper's expiration date and status.
+ */
+export function paperExpiryPresentation(
+  file: Pick<ResourceFile, "expiresAt" | "expiryStatus">
+): PaperExpiryPresentation | null {
+  if (!file.expiresAt) return null;
+  const dateText = formatPaperExpiryDate(file.expiresAt);
+  const status = file.expiryStatus ?? "current";
+  if (status === "expired") {
+    return {
+      status,
+      badgeVariant: "danger",
+      label: dateText ? `Expired ${dateText}` : "Expired",
+      dateText,
+    };
+  }
+  if (status === "expiring_soon") {
+    return {
+      status,
+      badgeVariant: "warning",
+      label: dateText ? `Expiring soon (${dateText})` : "Expiring soon",
+      dateText,
+    };
+  }
+  return {
+    status: "current",
+    badgeVariant: null,
+    label: dateText ? `Expires ${dateText}` : "Current",
+    dateText,
+  };
+}
+
+function EditPaperSheet({
+  file,
+  resourceId,
+  open,
+  onOpenChange,
+}: {
+  file: ResourceFile;
+  resourceId: number;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const patch = useUpdateResourceFile();
+  const [label, setLabel] = useState(file.label ?? "");
+  const [expiresOn, setExpiresOn] = useState(file.expiresAt ? file.expiresAt.slice(0, 10) : "");
+  const [notes, setNotes] = useState(file.notes ?? "");
+
+  useEffect(() => {
+    if (!open) return;
+    setLabel(file.label ?? "");
+    setExpiresOn(file.expiresAt ? file.expiresAt.slice(0, 10) : "");
+    setNotes(file.notes ?? "");
+  }, [open, file.id, file.label, file.expiresAt, file.notes]);
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      await patch.mutateAsync({
+        resourceId,
+        fileId: file.id,
+        label: label.trim(),
+        expiresAt: expiresOn.trim() || null,
+        notes: notes.trim() || null,
+      });
+      toast.success("Paper updated.");
+      onOpenChange(false);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not update that paper.");
+    }
+  }
+
+  return (
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent className="sm:max-w-md">
+        <form onSubmit={(e) => void save(e)} className="flex h-full flex-col">
+          <SheetHeader>
+            <SheetTitle>Edit paper</SheetTitle>
+            <SheetDescription>
+              Update the label, expiration date, or notes for this {PAPER_CATEGORY_LABEL[file.category].toLowerCase()}.
+            </SheetDescription>
+          </SheetHeader>
+          <div className="flex-1 space-y-4 overflow-y-auto px-4 py-2">
+            <div className="space-y-1.5">
+              <Label htmlFor={`edit-paper-label-${file.id}`}>Label</Label>
+              <Input
+                id={`edit-paper-label-${file.id}`}
+                value={label}
+                onChange={(e) => setLabel(e.target.value)}
+                maxLength={120}
+                placeholder={PAPER_CATEGORY_LABEL[file.category]}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5">
+                  <Label htmlFor={`edit-paper-expires-${file.id}`}>Expires on (optional)</Label>
+                  <DocsHint topic="paper-expiry" />
+                </span>
+                {expiresOn && (
+                  <button
+                    type="button"
+                    className="text-xs text-muted-foreground hover:text-foreground hover:underline"
+                    onClick={() => setExpiresOn("")}
+                  >
+                    Clear date
+                  </button>
+                )}
+              </div>
+              <Input
+                id={`edit-paper-expires-${file.id}`}
+                type="date"
+                value={expiresOn}
+                onChange={(e) => setExpiresOn(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor={`edit-paper-notes-${file.id}`}>Notes (optional)</Label>
+              <Input
+                id={`edit-paper-notes-${file.id}`}
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                maxLength={300}
+                placeholder="Policy number, FAA registration renewal, or filing note"
+              />
+            </div>
+          </div>
+          <SheetFooter className="flex-row justify-end gap-2 border-t">
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => onOpenChange(false)}
+              disabled={patch.isPending}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" disabled={patch.isPending}>
+              {patch.isPending ? "Saving..." : "Save"}
+            </Button>
+          </SheetFooter>
+        </form>
+      </SheetContent>
+    </Sheet>
+  );
+}
+
 function PaperRow({
   file,
   canManage,
@@ -99,9 +273,11 @@ function PaperRow({
   const confirm = useConfirm();
   const del = useDeleteResourceFile();
   const patch = useUpdateResourceFile();
+  const [editing, setEditing] = useState(false);
   const href = file.fileUrls[0];
   const title = paperDisplayLabel(file);
   const category = PAPER_CATEGORY_LABEL[file.category];
+  const expiry = paperExpiryPresentation(file);
 
   return (
     <li className="border-b border-border py-3 last:border-0">
@@ -122,7 +298,18 @@ function PaperRow({
                 {file.visibility === "bookers" ? "Bookers" : "Staff"}
               </Badge>
             )}
+            {expiry &&
+              (expiry.badgeVariant ? (
+                <Badge variant={expiry.badgeVariant} className="tnum">
+                  {expiry.label}
+                </Badge>
+              ) : (
+                <span className="tnum text-xs text-muted-foreground">{expiry.label}</span>
+              ))}
           </div>
+          {file.notes?.trim() ? (
+            <p className="mt-1 whitespace-pre-wrap text-xs text-muted-foreground">{file.notes}</p>
+          ) : null}
         </div>
       {canManage && (
         <div className="flex shrink-0 items-center gap-1">
@@ -185,6 +372,15 @@ function PaperRow({
             type="button"
             variant="ghost"
             size="icon"
+            aria-label="Edit paper"
+            onClick={() => setEditing(true)}
+          >
+            <Pencil className="size-4" />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
             aria-label="Remove paper"
             onClick={async () => {
               const ok = await confirm({
@@ -206,6 +402,14 @@ function PaperRow({
         </div>
       )}
       </div>
+      {canManage && (
+        <EditPaperSheet
+          file={file}
+          resourceId={resourceId}
+          open={editing}
+          onOpenChange={setEditing}
+        />
+      )}
     </li>
   );
 }
@@ -232,6 +436,8 @@ function AddPapersForm({
   //A customer's aircraft: whether its owners see it. Nobody books it, so bookers means nothing.
   const [ownerVisible, setOwnerVisible] = useState(false);
   const [label, setLabel] = useState("");
+  const [expiresOn, setExpiresOn] = useState("");
+  const [notes, setNotes] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [fileBusy, setFileBusy] = useState(false);
   const remaining = Math.max(0, 5 - existing.filter((f) => f.category === category).length);
@@ -256,6 +462,8 @@ function AddPapersForm({
         visibility: isShop ? "staff" : visibility,
         ...(isShop ? { ownerVisible } : {}),
         label: label.trim() || undefined,
+        expiresAt: expiresOn.trim() || undefined,
+        notes: notes.trim() || undefined,
         files,
       });
       if (result.uploadError) {
@@ -265,6 +473,8 @@ function AddPapersForm({
       }
       setFiles([]);
       setLabel("");
+      setExpiresOn("");
+      setNotes("");
       onDone();
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "Could not add that paper.");
@@ -321,13 +531,38 @@ function AddPapersForm({
           )}
         </div>
       </div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="space-y-1.5">
+          <Label htmlFor="paper-label">Label (optional)</Label>
+          <Input
+            id="paper-label"
+            value={label}
+            onChange={(e) => setLabel(e.target.value)}
+            maxLength={120}
+            placeholder="Current W&B"
+          />
+        </div>
+        <div className="space-y-1.5">
+          <span className="inline-flex items-center gap-1.5">
+            <Label htmlFor="paper-expires">Expires on (optional)</Label>
+            <DocsHint topic="paper-expiry" />
+          </span>
+          <Input
+            id="paper-expires"
+            type="date"
+            value={expiresOn}
+            onChange={(e) => setExpiresOn(e.target.value)}
+          />
+        </div>
+      </div>
       <div className="space-y-1.5">
-        <Label htmlFor="paper-label">Label (optional)</Label>
+        <Label htmlFor="paper-notes">Notes (optional)</Label>
         <Input
-          id="paper-label"
-          value={label}
-          onChange={(e) => setLabel(e.target.value)}
-          placeholder="Current W&B"
+          id="paper-notes"
+          value={notes}
+          onChange={(e) => setNotes(e.target.value)}
+          maxLength={300}
+          placeholder="Policy number, FAA registration renewal, or filing note"
         />
       </div>
       <SquawkFileInput

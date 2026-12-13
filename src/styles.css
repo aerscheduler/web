@@ -355,6 +355,25 @@
       display: block !important;
       width: 100% !important;
     }
+    body:has([data-print-binder-dialog]) #root,
+    body:has([data-print-binder-dialog]) [data-slot="dialog-overlay"],
+    body:has([data-print-binder-dialog]) [data-slot="dialog-close"] {
+      display: none !important;
+    }
+    body:has([data-print-binder-dialog]) [data-slot="dialog-content"] {
+      position: static !important;
+      inset: auto !important;
+      transform: none !important;
+      max-width: none !important;
+      max-height: none !important;
+      width: 100% !important;
+      overflow: visible !important;
+      border: 0 !important;
+      box-shadow: none !important;
+      padding: 0 !important;
+      background: white !important;
+      color: black !important;
+    }
   }
   @media (prefers-reduced-motion: reduce) {
     *,

@@ -277,6 +277,7 @@
   /* system sans. Stripe's dashboard uses the native system stack (no webfont) */
   --font-sans: -apple-system, system-ui, "Segoe UI", Roboto, "Helvetica Neue",
     Ubuntu, Arial, "Apple Color Emoji", "Segoe UI Emoji", sans-serif;
+  --font-editorial: "Newsreader", Georgia, serif;
   --font-mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, monospace;
 }
 
@@ -365,6 +366,13 @@
       scroll-behavior: auto !important;
     }
   }
+}
+
+/* Editorial optical serif for primary page and auth titles. */
+main h1:not(.font-sans) {
+  font-family: var(--font-editorial);
+  font-weight: 400;
+  letter-spacing: -0.025em;
 }
 
 /* Auth pages: slow ambient orbs. Reduced-motion is handled by the base rule above. */

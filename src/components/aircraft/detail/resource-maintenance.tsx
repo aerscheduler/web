@@ -1,16 +1,28 @@
 import { useMemo, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useSecondPress } from "@/lib/use-second-press";
-import { Plus } from "lucide-react";
+import type { ColumnDef } from "@tanstack/react-table";
+import { AlertTriangle, Paperclip, Plus } from "lucide-react";
 import type { MaintenanceReminder, Resource, Squawk } from "@/types/api";
 import { useMaintenanceReminders, useSquawks } from "@/features/queries";
 import { useAuth } from "@/lib/auth";
 import { canViewSquawks } from "@/lib/permissions";
-import { fleetSummary } from "@/lib/maintenance";
-import { formatDate } from "@/lib/utils";
-import { DetailCard, CardEmpty, CardSkeleton } from "@/components/detail/detail-page";
+import {
+  alsoLabel,
+  dueAmount,
+  dueBadge,
+  dueDetail,
+  duePercent,
+  dueTone,
+  fleetSummary,
+  sourceBadge,
+  sourceLabel,
+} from "@/lib/maintenance";
+import { useClientPage, usePaging } from "@/lib/paging";
+import { cn, formatDate } from "@/lib/utils";
+import { DataTable } from "@/components/data-table";
+import { CardEmpty, CardSkeleton, DetailCard } from "@/components/detail/detail-page";
 import { AddInspectionsModal } from "@/components/maintenance/add-inspections-modal";
-import { InspectionRow } from "@/components/maintenance/inspection-row";
+import { WorkTag, inspectionSentence } from "@/components/maintenance/inspection-list";
 import { ReminderFilesButton, ReminderFilesSheet } from "@/components/maintenance/reminder-files-sheet";
 import { LogSquawkModal } from "@/components/maintenance/log-squawk-modal";
 import { ResolveReminderModal } from "@/components/maintenance/resolve-reminder-modal";
@@ -20,17 +32,26 @@ import { SquawkPaperclip } from "@/components/maintenance/squawk-attachments";
 import { VerifySquawkModal } from "@/components/maintenance/verify-squawk-modal";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
+import { Card } from "@/components/ui/card";
 
 const SHOWN = 6;
 
+const RAIL: Record<string, string> = {
+  danger: "bg-[var(--warning)]",
+  warning: "bg-[var(--warning)]",
+  success: "bg-[var(--success)]",
+  muted: "bg-primary",
+};
+
+const FIGURE: Record<string, string> = {
+  danger: "font-semibold text-warning",
+  warning: "text-[color-mix(in_oklch,var(--warning)_70%,var(--foreground))]",
+  success: "text-muted-foreground",
+  muted: "text-foreground",
+};
+
 /**
- * Open discrepancies on this tail.
- *
- * Grounding squawks sort first because they're the ones that took the aircraft
- * off the line, the rest are a to-do list, those are the reason it isn't flying.
- * Resolving stays behind the same modal the Maintenance page uses so the
- * completed-at / notes contract is written once.
+ * Open discrepancies on this tail, rendered with our standard DataTable.
  */
 export function ResourceSquawks({
   resource,
@@ -52,7 +73,6 @@ export function ResourceSquawks({
   const [verifying, setVerifying] = useState<Squawk | null>(null);
   const [viewing, setViewing] = useState<Squawk | null>(null);
   const navigate = useNavigate();
-  const secondPress = useSecondPress<Squawk>((s) => void navigate({ to: "/maintenance/squawks/$squawkId", params: { squawkId: String(s.id) } }));
 
   const squawks = useMemo(() => {
     const source = canList ? (q.data ?? []) : (resource.squawks ?? []);
@@ -62,7 +82,13 @@ export function ResourceSquawks({
     });
   }, [canList, q.data, resource.squawks]);
 
-  const shown = canOpenMaintenance ? squawks.slice(0, SHOWN) : squawks;
+  const shown = useMemo(
+    () => (canOpenMaintenance ? squawks.slice(0, SHOWN) : squawks),
+    [canOpenMaintenance, squawks]
+  );
+
+  const paging = usePaging({ pageSize: 25 });
+  const paged = useClientPage(shown, paging);
 
   const step = (delta: -1 | 1) => {
     if (!viewing || shown.length === 0) return;
@@ -71,6 +97,64 @@ export function ResourceSquawks({
     const next = shown[Math.min(shown.length - 1, Math.max(0, i + delta))];
     if (next) setViewing(next);
   };
+
+  const columns = useMemo<ColumnDef<Squawk, unknown>[]>(() => {
+    const base: ColumnDef<Squawk, unknown>[] = [
+      {
+        id: "squawk",
+        header: "Squawk",
+        cell: ({ row }) => {
+          const s = row.original;
+          return (
+            <div className="flex min-w-0 max-w-[24rem] flex-wrap items-center gap-2">
+              <span className="truncate text-[13px] font-medium">
+                {s.title || "Untitled squawk"}
+              </span>
+              {s.grounding && <Badge variant="danger">Grounding</Badge>}
+              <SquawkPaperclip has={s.hasAttachments} />
+            </div>
+          );
+        },
+      },
+      {
+        id: "reported",
+        header: "Reported",
+        cell: ({ row }) => {
+          const s = row.original;
+          return (
+            <span className="tnum whitespace-nowrap text-xs text-muted-foreground">
+              {formatDate(s.reportedAt ?? s.createdAt)}
+              {s.reportedBy?.user?.name ? ` · ${s.reportedBy.user.name}` : ""}
+            </span>
+          );
+        },
+      },
+    ];
+
+    if (canResolve) {
+      base.push({
+        id: "actions",
+        header: "",
+        cell: ({ row }) => {
+          const s = row.original;
+          return (
+            <div className="flex justify-end" onClick={(e) => e.stopPropagation()}>
+              <Button
+                variant="outline"
+                size="sm"
+                className="shrink-0"
+                onClick={() => setResolving(s)}
+              >
+                Resolve
+              </Button>
+            </div>
+          );
+        },
+      });
+    }
+
+    return base;
+  }, [canResolve]);
 
   return (
     <>
@@ -92,47 +176,55 @@ export function ResourceSquawks({
         ) : squawks.length === 0 ? (
           <CardEmpty>Nothing outstanding. This aircraft is clean.</CardEmpty>
         ) : (
-          <ul className="divide-y divide-border">
-            {shown.map((s) => (
-              <li
-                key={s.id}
+          <DataTable
+            columns={columns}
+            data={paged.rows}
+            paging={paging}
+            total={paged.total}
+            emptyMessage="Nothing outstanding."
+            onRowClick={(s) => setViewing(s)}
+            onRowDoubleClick={(s) =>
+              void navigate({ to: "/maintenance/squawks/$squawkId", params: { squawkId: String(s.id) } })
+            }
+            isRowSelected={(s) => viewing?.id === s.id}
+            mobileCard={(s) => (
+              <Card
                 className={cn(
-                  "flex items-start justify-between gap-3 py-2.5 first:pt-0 last:pb-0 transition-colors",
-                  viewing?.id === s.id && "bg-muted/60"
+                  "cursor-pointer p-3 transition-colors",
+                  viewing?.id === s.id && "bg-accent"
                 )}
+                onClick={() => setViewing(s)}
               >
-                <button
-                  type="button"
-                  onClick={() => setViewing(s)}
-                  // A double click goes to the squawk's own page, past the panel.
-                  onMouseDown={(e) => secondPress.press(s, e)}
-                  className="min-w-0 flex-1 text-left hover:opacity-80"
-                >
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="truncate text-[13px] font-medium">
-                      {s.title || "Untitled squawk"}
-                    </span>
-                    {s.grounding && <Badge variant="danger">Grounding</Badge>}
-                    <SquawkPaperclip has={s.hasAttachments} />
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="truncate text-sm font-medium">
+                        {s.title || "Untitled squawk"}
+                      </span>
+                      {s.grounding && <Badge variant="danger">Grounding</Badge>}
+                      <SquawkPaperclip has={s.hasAttachments} />
+                    </div>
+                    <div className="tnum mt-0.5 text-xs text-muted-foreground">
+                      Reported {formatDate(s.reportedAt ?? s.createdAt)}
+                      {s.reportedBy?.user?.name ? ` by ${s.reportedBy.user.name}` : ""}
+                    </div>
                   </div>
-                  <div className="mt-0.5 text-xs text-muted-foreground">
-                    Reported {formatDate(s.reportedAt ?? s.createdAt)}
-                    {s.reportedBy?.user?.name ? ` by ${s.reportedBy.user.name}` : ""}
-                  </div>
-                </button>
-                {canResolve && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="shrink-0"
-                    onClick={() => setResolving(s)}
-                  >
-                    Resolve
-                  </Button>
-                )}
-              </li>
-            ))}
-          </ul>
+                  {canResolve && (
+                    <div onClick={(e) => e.stopPropagation()}>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="shrink-0"
+                        onClick={() => setResolving(s)}
+                      >
+                        Resolve
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              </Card>
+            )}
+          />
         )}
         {canOpenMaintenance && squawks.length > SHOWN ? (
           <p className="mt-3 text-[13px] text-muted-foreground">
@@ -158,8 +250,6 @@ export function ResourceSquawks({
               }
             : undefined
         }
-        //Same viewers as resolve: the server lets admin or technician write either stamp,
-        //and deliberately not a dispatcher.
         onVerify={
           canResolve
             ? (s) => {
@@ -185,16 +275,7 @@ export function ResourceSquawks({
 }
 
 /**
- * What's due on this tail, and how much is left on each.
- *
- * This is the panel a mechanic opens the page for. It answers, in order: is anything
- * overdue, what's next, and how much room is left before it is. The counts across the top
- * exist so that question is answered before you read a single row, on a fleet where most
- * tails are fine, the useful signal is "nothing here", and it should take no reading.
- *
- * Ordering is the server's `urgency`, not date order: an hour-based 100-hour has no due
- * date at all, so sorting on `dueAt` (which is what this panel used to do) silently
- * pushed every meter-based inspection to the bottom regardless of how close it was.
+ * What's due on this tail, and how much is left on each, rendered with DataTable.
  */
 export function ResourceReminders({
   resourceId,
@@ -213,11 +294,131 @@ export function ResourceReminders({
   const [resolving, setResolving] = useState<MaintenanceReminder | null>(null);
   const [filesFor, setFilesFor] = useState<MaintenanceReminder | null>(null);
 
-  // Already worst-first from the server. Re-deriving the order here is how this panel and
-  // the Maintenance list end up disagreeing about which item matters most.
-  const reminders = q.data ?? [];
+  const reminders = useMemo(() => q.data ?? [], [q.data]);
   const summary = useMemo(() => fleetSummary(reminders), [reminders]);
-  const shown = reminders.slice(0, SHOWN);
+  const shown = useMemo(() => reminders.slice(0, SHOWN), [reminders]);
+  const paging = usePaging({ pageSize: 25 });
+  const paged = useClientPage(shown, paging);
+
+  const columns = useMemo<ColumnDef<MaintenanceReminder, unknown>[]>(() => {
+    const base: ColumnDef<MaintenanceReminder, unknown>[] = [
+      {
+        id: "inspection",
+        header: "Inspection",
+        cell: ({ row }) => {
+          const m = row.original;
+          const due = m.due;
+          const name = due?.name ?? m.template?.name ?? "Inspection";
+          const badge = dueBadge(due);
+          const src = sourceBadge(m.template ?? {});
+          return (
+            <div className="flex min-w-0 max-w-[20rem] flex-wrap items-center gap-1.5">
+              <span className="truncate text-[13px] font-medium">{name}</span>
+              {badge && (
+                <Badge variant="warning" className="shrink-0">
+                  {badge}
+                </Badge>
+              )}
+              {src && (
+                <Badge
+                  variant="outline"
+                  className="shrink-0"
+                  title={sourceLabel(m.template ?? {}) ?? undefined}
+                >
+                  {src}
+                </Badge>
+              )}
+              <WorkTag work={m.work} link={false} />
+              {m.hasAttachments && (
+                <Paperclip
+                  className="size-3 shrink-0 text-muted-foreground"
+                  aria-label="Has files"
+                />
+              )}
+              {due?.grounds && due.status === "overdue" && (
+                <span
+                  className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-warning"
+                  title="This one grounds the aircraft."
+                >
+                  <AlertTriangle className="size-3" /> Grounds
+                </span>
+              )}
+            </div>
+          );
+        },
+      },
+      {
+        id: "status",
+        header: "Due / Interval",
+        cell: ({ row }) => {
+          const m = row.original;
+          const due = m.due;
+          const notApplicable = due?.status === "notApplicable";
+          const also = alsoLabel(due);
+          return (
+            <span className="text-xs text-muted-foreground">
+              {notApplicable ? inspectionSentence(m) : dueDetail(due)}
+              {also && <span className="text-muted-foreground/70"> {also}.</span>}
+            </span>
+          );
+        },
+      },
+      {
+        id: "remaining",
+        header: "Remaining",
+        cell: ({ row }) => {
+          const m = row.original;
+          const due = m.due;
+          const tone = dueTone(due);
+          const notApplicable = due?.status === "notApplicable";
+          const percent = notApplicable ? 0 : duePercent(due);
+          return (
+            <div className="min-w-[8.5rem] space-y-1">
+              <div
+                className={cn(
+                  "text-[13px] font-semibold tabular-nums",
+                  notApplicable ? "font-normal text-muted-foreground" : FIGURE[tone]
+                )}
+              >
+                {dueAmount(due)}
+              </div>
+              {!notApplicable && (
+                <div className="h-1 w-full overflow-hidden rounded-full bg-border">
+                  <div
+                    className={cn("h-full rounded-full transition-[width]", RAIL[tone])}
+                    style={{ width: `${percent}%` }}
+                  />
+                </div>
+              )}
+            </div>
+          );
+        },
+      },
+    ];
+
+    if (canManage) {
+      base.push({
+        id: "actions",
+        header: "",
+        cell: ({ row }) => {
+          const m = row.original;
+          return (
+            <div
+              className="flex items-center justify-end gap-1"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <ReminderFilesButton reminder={m} onClick={() => setFilesFor(m)} />
+              <Button variant="ghost" size="sm" onClick={() => setResolving(m)}>
+                Sign off
+              </Button>
+            </div>
+          );
+        },
+      });
+    }
+
+    return base;
+  }, [canManage]);
 
   return (
     <>
@@ -254,12 +455,10 @@ export function ResourceReminders({
             )}
           </CardEmpty>
         ) : (
-          <>
-            <div className="mb-3 flex flex-wrap items-center gap-2">
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
               {summary.overdue > 0 && (
-                <Badge variant="danger">
-                  {summary.overdue} overdue
-                </Badge>
+                <Badge variant="danger">{summary.overdue} overdue</Badge>
               )}
               {summary.dueSoon > 0 && (
                 <Badge variant="warning">{summary.dueSoon} due soon</Badge>
@@ -267,35 +466,75 @@ export function ResourceReminders({
               {summary.overdue === 0 && summary.dueSoon === 0 && (
                 <Badge variant="success">All current</Badge>
               )}
-              <span className="text-xs text-muted-foreground">
-                {summary.total} tracked
-              </span>
+              <span className="text-xs text-muted-foreground">{summary.total} tracked</span>
             </div>
 
-            <ul className="divide-y divide-border">
-              {shown.map((m) => (
-                <InspectionRow
-                  key={m.id}
-                  reminder={m}
-                  // The inspection's own page: its history, files and the job carrying it.
-                  onClick={() => void navigateTo({ to: "/maintenance/inspections/$inspectionId", params: { inspectionId: String(m.id) } })}
-                  action={
-                    canManage ? (
-                      <div className="flex items-center">
+            <DataTable
+              columns={columns}
+              data={paged.rows}
+              paging={paging}
+              total={paged.total}
+              emptyMessage="Nothing tracked on this tail yet."
+              onRowClick={(m) =>
+                void navigateTo({
+                  to: "/maintenance/inspections/$inspectionId",
+                  params: { inspectionId: String(m.id) },
+                })
+              }
+              mobileCard={(m) => {
+                const due = m.due;
+                const tone = dueTone(due);
+                const notApplicable = due?.status === "notApplicable";
+                const name = due?.name ?? m.template?.name ?? "Inspection";
+                const badge = dueBadge(due);
+                return (
+                  <Card
+                    className="cursor-pointer p-3"
+                    onClick={() =>
+                      void navigateTo({
+                        to: "/maintenance/inspections/$inspectionId",
+                        params: { inspectionId: String(m.id) },
+                      })
+                    }
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="truncate text-sm font-medium">{name}</span>
+                          {badge && <Badge variant="warning">{badge}</Badge>}
+                        </div>
+                        <div className="mt-0.5 text-xs text-muted-foreground">
+                          {notApplicable ? inspectionSentence(m) : dueDetail(due)}
+                        </div>
+                      </div>
+                      <span
+                        className={cn(
+                          "shrink-0 text-[13px] font-semibold tabular-nums",
+                          notApplicable ? "font-normal text-muted-foreground" : FIGURE[tone]
+                        )}
+                      >
+                        {dueAmount(due)}
+                      </span>
+                    </div>
+                    {canManage && (
+                      <div
+                        className="mt-2 flex items-center justify-end gap-1 border-t pt-2"
+                        onClick={(e) => e.stopPropagation()}
+                      >
                         <ReminderFilesButton reminder={m} onClick={() => setFilesFor(m)} />
                         <Button variant="ghost" size="sm" onClick={() => setResolving(m)}>
                           Sign off
                         </Button>
                       </div>
-                    ) : undefined
-                  }
-                />
-              ))}
-            </ul>
+                    )}
+                  </Card>
+                );
+              }}
+            />
 
             {reminders.length > SHOWN && (
-              <p className="mt-3 text-[13px] text-muted-foreground">
-                {reminders.length - SHOWN} more, {" "}
+              <p className="text-[13px] text-muted-foreground">
+                {reminders.length - SHOWN} more,{" "}
                 <Link
                   to="/maintenance"
                   search={{ view: "reminders", resourceId: String(resourceId) }}
@@ -306,7 +545,7 @@ export function ResourceReminders({
                 .
               </p>
             )}
-          </>
+          </div>
         )}
       </DetailCard>
 

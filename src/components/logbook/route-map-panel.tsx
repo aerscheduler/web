@@ -1,4 +1,5 @@
 import * as React from "react";
+import type { ColumnDef } from "@tanstack/react-table";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { useTheme } from "next-themes";
@@ -15,9 +16,13 @@ import {
   Sun,
 } from "lucide-react";
 import type { FlightLogRouteMap, RouteMapAirport, RouteMapLeg } from "@/lib/flight-log";
+import { useClientPage, usePaging } from "@/lib/paging";
+import { DataTable } from "@/components/data-table";
+import { DetailCard } from "@/components/detail/detail-page";
+import { MetricRow, MetricTile, countValue } from "@/components/detail/metric-tile";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 
 interface RouteMapPanelProps {
   routeMap: FlightLogRouteMap | undefined;
@@ -84,9 +89,81 @@ export function RouteMapPanel({ routeMap, onSelectAirport }: RouteMapPanelProps)
   const [hoveredLeg, setHoveredLeg] = React.useState<RouteMapLeg | null>(null);
   const [hoveredAirport, setHoveredAirport] = React.useState<RouteMapAirport | null>(null);
 
-  const airports = routeMap?.airports ?? [];
-  const legs = routeMap?.legs ?? [];
+  const airports = React.useMemo(() => routeMap?.airports ?? [], [routeMap?.airports]);
+  const legs = React.useMemo(() => routeMap?.legs ?? [], [routeMap?.legs]);
   const stats = routeMap?.stats;
+
+  const airportPaging = usePaging({ pageSize: 10 });
+  const pagedAirports = useClientPage(airports, airportPaging);
+  const legPaging = usePaging({ pageSize: 10 });
+  const pagedLegs = useClientPage(legs, legPaging);
+
+  const airportColumns = React.useMemo<ColumnDef<RouteMapAirport, unknown>[]>(
+    () => [
+      {
+        id: "ident",
+        header: "Airport",
+        cell: ({ row }) => (
+          <span className="font-mono text-xs font-semibold text-foreground">
+            {row.original.ident}
+          </span>
+        ),
+      },
+      {
+        id: "name",
+        header: "Name",
+        cell: ({ row }) => (
+          <span className="block max-w-[16rem] truncate text-xs text-muted-foreground">
+            {row.original.name}
+          </span>
+        ),
+      },
+      {
+        id: "visits",
+        meta: { numeric: true },
+        header: "Flights",
+        cell: ({ row }) => (
+          <span className="tnum text-xs text-muted-foreground">
+            {row.original.visits} {row.original.visits === 1 ? "flight" : "flights"}
+          </span>
+        ),
+      },
+    ],
+    []
+  );
+
+  const legColumns = React.useMemo<ColumnDef<RouteMapLeg, unknown>[]>(
+    () => [
+      {
+        id: "route",
+        header: "Route",
+        cell: ({ row }) => (
+          <span className="font-mono text-xs font-medium text-foreground">
+            {row.original.from} -&gt; {row.original.to}
+          </span>
+        ),
+      },
+      {
+        id: "distance",
+        meta: { numeric: true },
+        header: "Distance",
+        cell: ({ row }) => (
+          <span className="tnum text-xs text-muted-foreground">
+            {row.original.distanceNm.toFixed(1)} NM
+          </span>
+        ),
+      },
+      {
+        id: "count",
+        meta: { numeric: true },
+        header: "Legs",
+        cell: ({ row }) => (
+          <span className="tnum text-xs text-muted-foreground">{row.original.count}x</span>
+        ),
+      },
+    ],
+    []
+  );
 
   const containerRef = React.useRef<HTMLDivElement | null>(null);
   const mapRef = React.useRef<L.Map | null>(null);
@@ -303,58 +380,34 @@ export function RouteMapPanel({ routeMap, onSelectAirport }: RouteMapPanelProps)
 
   return (
     <div className="space-y-4">
-      {/* KPI strip */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <Card>
-          <CardContent className="p-4">
-            <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <span>Airports visited</span>
-              <MapPin className="size-3.5 text-primary" />
-            </div>
-            <div className="mt-1.5 text-2xl font-semibold tabular-nums">
-              {stats?.uniqueAirports ?? 0}
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-4">
-            <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <span>States / regions</span>
-              <Globe2 className="size-3.5 text-primary" />
-            </div>
-            <div className="mt-1.5 text-2xl font-semibold tabular-nums">
-              {stats?.uniqueRegions ?? 0}
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-4">
-            <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <span>Total distance</span>
-              <Navigation className="size-3.5 text-primary" />
-            </div>
-            <div className="mt-1.5 text-2xl font-semibold tabular-nums">
-              {(stats?.totalDistanceNm ?? 0).toLocaleString("en-US")} NM
-            </div>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-4">
-            <div className="flex items-center justify-between text-xs text-muted-foreground">
-              <span>Longest leg</span>
-              <Route className="size-3.5 text-primary" />
-            </div>
-            <div className="mt-1.5 text-2xl font-semibold tabular-nums">
-              {stats?.longestLeg ? `${stats.longestLeg.distanceNm.toFixed(0)} NM` : "0 NM"}
-            </div>
-            {stats?.longestLeg ? (
-              <div className="mt-0.5 text-[11px] text-muted-foreground">
-                {stats.longestLeg.from} to {stats.longestLeg.to}
-              </div>
-            ) : null}
-          </CardContent>
-        </Card>
-      </div>
+      {/* Compact KPI row */}
+      <MetricRow>
+        <MetricTile
+          label="Airports visited"
+          icon={MapPin}
+          value={countValue(stats?.uniqueAirports ?? 0)}
+        />
+        <MetricTile
+          label="States / regions"
+          icon={Globe2}
+          value={countValue(stats?.uniqueRegions ?? 0)}
+        />
+        <MetricTile
+          label="Total distance"
+          icon={Navigation}
+          value={`${(stats?.totalDistanceNm ?? 0).toLocaleString("en-US")} NM`}
+        />
+        <MetricTile
+          label="Longest leg"
+          icon={Route}
+          value={stats?.longestLeg ? `${stats.longestLeg.distanceNm.toFixed(0)} NM` : "0 NM"}
+          hint={
+            stats?.longestLeg
+              ? `${stats.longestLeg.from} to ${stats.longestLeg.to}`
+              : undefined
+          }
+        />
+      </MetricRow>
 
       {/* Interactive map card */}
       <Card
@@ -456,61 +509,64 @@ export function RouteMapPanel({ routeMap, onSelectAirport }: RouteMapPanelProps)
         )}
       </Card>
 
-      {/* Hairline summary lists for Airports visited & Top routes */}
+      {/* Summary tables for Airports visited & Top routes */}
       {airports.length > 0 ? (
         <div className="grid gap-4 md:grid-cols-2">
-          <Card className="overflow-hidden">
-            <div className="border-b px-5 py-3">
-              <h3 className="text-sm font-semibold">Airports visited ({airports.length})</h3>
-            </div>
-            <ul className="divide-y">
-              {airports.slice(0, 8).map((ap) => (
-                <li key={ap.ident}>
-                  <button
-                    type="button"
-                    onClick={() => onSelectAirport?.(ap.ident)}
-                    className="flex w-full items-center justify-between gap-3 px-5 py-2.5 text-left text-xs transition-colors hover:bg-muted/40"
-                  >
+          <DetailCard title={`Airports visited (${airports.length})`}>
+            <DataTable
+              columns={airportColumns}
+              data={pagedAirports.rows}
+              paging={airportPaging}
+              total={pagedAirports.total}
+              emptyMessage="No airports recorded."
+              onRowClick={onSelectAirport ? (ap) => onSelectAirport(ap.ident) : undefined}
+              mobileCard={(ap) => (
+                <Card
+                  className="cursor-pointer p-3"
+                  onClick={() => onSelectAirport?.(ap.ident)}
+                >
+                  <div className="flex items-center justify-between gap-2 text-xs">
                     <div className="min-w-0 truncate">
-                      <span className="font-semibold text-foreground">{ap.ident}</span>
+                      <span className="font-mono font-semibold text-foreground">{ap.ident}</span>
                       <span className="ml-2 text-muted-foreground">{ap.name}</span>
                     </div>
-                    <span className="shrink-0 tabular-nums text-muted-foreground">
+                    <span className="tnum shrink-0 text-muted-foreground">
                       {ap.visits} {ap.visits === 1 ? "flight" : "flights"}
                     </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </Card>
+                  </div>
+                </Card>
+              )}
+            />
+          </DetailCard>
 
-          <Card className="overflow-hidden">
-            <div className="border-b px-5 py-3">
-              <h3 className="text-sm font-semibold">Top routes ({legs.length})</h3>
-            </div>
+          <DetailCard title={`Top routes (${legs.length})`}>
             {legs.length === 0 ? (
-              <p className="px-5 py-4 text-xs text-muted-foreground">
+              <p className="text-xs text-muted-foreground">
                 Log flights between two distinct airports to track cross-country routes and
                 nautical miles.
               </p>
             ) : (
-              <ul className="divide-y">
-                {legs.slice(0, 8).map((leg) => (
-                  <li
-                    key={`${leg.from}-${leg.to}`}
-                    className="flex items-center justify-between gap-3 px-5 py-2.5 text-xs"
-                  >
-                    <span className="font-medium text-foreground">
-                      {leg.from} -&gt; {leg.to}
-                    </span>
-                    <span className="tabular-nums text-muted-foreground">
-                      {leg.distanceNm.toFixed(1)} NM · {leg.count}x
-                    </span>
-                  </li>
-                ))}
-              </ul>
+              <DataTable
+                columns={legColumns}
+                data={pagedLegs.rows}
+                paging={legPaging}
+                total={pagedLegs.total}
+                emptyMessage="No routes recorded."
+                mobileCard={(leg) => (
+                  <Card className="p-3">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-mono font-medium text-foreground">
+                        {leg.from} -&gt; {leg.to}
+                      </span>
+                      <span className="tnum text-muted-foreground">
+                        {leg.distanceNm.toFixed(1)} NM · {leg.count}x
+                      </span>
+                    </div>
+                  </Card>
+                )}
+              />
             )}
-          </Card>
+          </DetailCard>
         </div>
       ) : null}
     </div>

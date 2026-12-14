@@ -78,6 +78,7 @@ export function DataTable<T>({
   onRowClick,
   onRowDoubleClick,
   isRowSelected,
+  rowTestId,
   showPageSize,
   docShot,
 }: {
@@ -120,6 +121,8 @@ export function DataTable<T>({
    * says which of forty rows is the one being shown.
    */
   isRowSelected?: (row: T) => boolean;
+  /** Optional `data-testid` for each rendered table row. */
+  rowTestId?: (row: T) => string | undefined;
   showPageSize?: boolean;
   /**
    * Crop target for the help documentation's screenshots. The page passes it
@@ -260,6 +263,7 @@ export function DataTable<T>({
                 return (
                   <TR
                     key={row.id}
+                    data-testid={rowTestId?.(row.original)}
                     // On the element itself, not only in the class list: it is what
                     // the detail panel's keyboard stepper scrolls back into view.
                     data-selected={selected ? "" : undefined}

@@ -12,7 +12,6 @@ import {
   GraduationCap,
   Loader2,
   MapPin,
-  Plane,
   Plus,
   Receipt,
   ShieldCheck,
@@ -46,7 +45,7 @@ import {
 import { usePersistedState } from "@/hooks/use-persisted-state";
 import { formatDate, formatMoney } from "@/lib/utils";
 import { PageHeader } from "@/components/page-header";
-import { StatCard, StatGrid } from "@/components/stat-card";
+import { MetricRow, MetricTile } from "@/components/detail/metric-tile";
 import { TableView } from "@/components/table-view";
 import { RAIL_ROW, SectionRail, type RailItem, type RailSection } from "@/components/section-rail";
 import { ListSearchBar, type FacetDef } from "@/components/list-filters";
@@ -452,7 +451,9 @@ function MyFlightLogPage() {
         options: byAircraft.map((ac) => ({
           value: aircraftFilterKey(ac),
           label: ac.tailNumber,
-          hint: ac.makeModel ?? undefined,
+          hint: [ac.makeModel, `${formatTenthsHours(ac.totalTenths)} hr`]
+            .filter(Boolean)
+            .join(" · "),
         })),
       },
       {
@@ -535,13 +536,6 @@ function MyFlightLogPage() {
   function resetAllFilters() {
     setSearch("");
     setFacets({});
-  }
-
-  function toggleAircraftPill(key: string) {
-    const next = selectedResources.includes(key)
-      ? selectedResources.filter((v) => v !== key)
-      : [...selectedResources, key];
-    setFacets({ ...facets, resourceId: next.length ? next : undefined });
   }
 
   function pickTab(next: string) {
@@ -730,7 +724,7 @@ function MyFlightLogPage() {
           />
         </div>
 
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto print:block print:h-auto print:overflow-visible">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-y-auto pb-6 print:block print:h-auto print:overflow-visible">
           {activeTab === "map" ? (
             logQ.isPending ? (
               <ListTableSkeleton columns={COLUMNS} />
@@ -808,8 +802,8 @@ function MyFlightLogPage() {
             /* Default tab: Flights */
             <>
               {!logQ.isError && !isEmpty && (
-                <StatGrid>
-                  <StatCard
+                <MetricRow>
+                  <MetricTile
                     label="Total flight hours"
                     value={summary ? `${formatTenthsHours(summary.totalTenths)} hr` : "0.0 hr"}
                     hint={
@@ -822,7 +816,7 @@ function MyFlightLogPage() {
                     icon={Clock}
                     loading={logQ.isPending}
                   />
-                  <StatCard
+                  <MetricTile
                     label="PIC / Solo"
                     value={
                       summary
@@ -837,7 +831,7 @@ function MyFlightLogPage() {
                     icon={UserCheck}
                     loading={logQ.isPending}
                   />
-                  <StatCard
+                  <MetricTile
                     label="Dual / Instrument"
                     value={summary ? `${formatTenthsHours(summary.dualTenths)} hr` : "0.0 hr"}
                     hint={
@@ -860,7 +854,7 @@ function MyFlightLogPage() {
                     icon={GraduationCap}
                     loading={logQ.isPending}
                   />
-                  <StatCard
+                  <MetricTile
                     label="Last 30 days"
                     value={summary ? `${formatTenthsHours(summary.last30DaysTenths)} hr` : "0.0 hr"}
                     hint={
@@ -869,44 +863,10 @@ function MyFlightLogPage() {
                         : undefined
                     }
                     icon={CalendarDays}
-                    accent="success"
+                    tone="success"
                     loading={logQ.isPending}
                   />
-                </StatGrid>
-              )}
-
-              {!logQ.isPending && !logQ.isError && byAircraft.length > 0 && (
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                    <Plane className="size-3.5" aria-hidden /> Hours by aircraft:
-                  </span>
-                  {byAircraft.map((ac) => {
-                    const key = aircraftFilterKey(ac);
-                    const active = selectedResources.includes(key);
-                    return (
-                      <button
-                        key={key}
-                        type="button"
-                        onClick={() => toggleAircraftPill(key)}
-                        className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
-                          active
-                            ? "border-primary bg-primary/10 text-primary"
-                            : "bg-card text-foreground hover:bg-muted/50"
-                        }`}
-                      >
-                        <span>{ac.tailNumber}</span>
-                        {ac.makeModel && (
-                          <span className="hidden text-muted-foreground sm:inline">
-                            {ac.makeModel}
-                          </span>
-                        )}
-                        <span className="tabular-nums font-semibold">
-                          {formatTenthsHours(ac.totalTenths)} hr
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
+                </MetricRow>
               )}
 
               {!logQ.isPending && !logQ.isError && !isEmpty && (
@@ -922,7 +882,7 @@ function MyFlightLogPage() {
               )}
 
               {logQ.isPending ? (
-                <ListTableSkeleton columns={COLUMNS} className="min-h-0 flex-1" />
+                <ListTableSkeleton columns={COLUMNS} />
               ) : logQ.isError ? (
                 <Card className={emptyFillClass}>
                   <ErrorState error={logQ.error} onRetry={() => void logQ.refetch()} />
@@ -962,8 +922,6 @@ function MyFlightLogPage() {
                   sort={sort}
                   onSortChange={setSort}
                   narrowAt={680}
-                  fill
-                  className="min-h-0 flex-1"
                   toolbar={
                     <div className="flex w-full items-center justify-between gap-2">
                       <GroupByMenu

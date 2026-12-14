@@ -67,6 +67,7 @@ import { Route as BookOrgSlugOfferingSlugRouteImport } from './routes/book.$orgS
 import { Route as AuthedComplianceRulesCurrencyTypeIdRouteImport } from './routes/_authed/compliance_.rules.$currencyTypeId'
 import { Route as AuthedDeveloperOrganizationsOrgIdRouteImport } from './routes/_authed/developer_.organizations.$orgId'
 import { Route as AuthedIntegrationsZoomCallbackRouteImport } from './routes/_authed/integrations.zoom.callback'
+import { Route as AuthedMaintenanceComplianceBinderRouteImport } from './routes/_authed/maintenance_.compliance.binder'
 import { Route as AuthedMaintenanceInspectionsInspectionIdRouteImport } from './routes/_authed/maintenance_.inspections.$inspectionId'
 import { Route as AuthedMaintenanceSquawksSquawkIdRouteImport } from './routes/_authed/maintenance_.squawks.$squawkId'
 import { Route as AuthedMaintenanceWorkOrdersWorkOrderIdRouteImport } from './routes/_authed/maintenance_.work-orders.$workOrderId'
@@ -376,6 +377,12 @@ const AuthedIntegrationsZoomCallbackRoute =
     path: '/integrations/zoom/callback',
     getParentRoute: () => AuthedRoute,
   } as any)
+const AuthedMaintenanceComplianceBinderRoute =
+  AuthedMaintenanceComplianceBinderRouteImport.update({
+    id: '/maintenance_/compliance/binder',
+    path: '/maintenance/compliance/binder',
+    getParentRoute: () => AuthedRoute,
+  } as any)
 const AuthedMaintenanceInspectionsInspectionIdRoute =
   AuthedMaintenanceInspectionsInspectionIdRouteImport.update({
     id: '/maintenance_/inspections/$inspectionId',
@@ -487,6 +494,7 @@ export interface FileRoutesByFullPath {
   '/compliance/rules/$currencyTypeId': typeof AuthedComplianceRulesCurrencyTypeIdRoute
   '/developer/organizations/$orgId': typeof AuthedDeveloperOrganizationsOrgIdRoute
   '/integrations/zoom/callback': typeof AuthedIntegrationsZoomCallbackRoute
+  '/maintenance/compliance/binder': typeof AuthedMaintenanceComplianceBinderRoute
   '/maintenance/inspections/$inspectionId': typeof AuthedMaintenanceInspectionsInspectionIdRoute
   '/maintenance/squawks/$squawkId': typeof AuthedMaintenanceSquawksSquawkIdRoute
   '/maintenance/work-orders/$workOrderId': typeof AuthedMaintenanceWorkOrdersWorkOrderIdRoute
@@ -555,6 +563,7 @@ export interface FileRoutesByTo {
   '/compliance/rules/$currencyTypeId': typeof AuthedComplianceRulesCurrencyTypeIdRoute
   '/developer/organizations/$orgId': typeof AuthedDeveloperOrganizationsOrgIdRoute
   '/integrations/zoom/callback': typeof AuthedIntegrationsZoomCallbackRoute
+  '/maintenance/compliance/binder': typeof AuthedMaintenanceComplianceBinderRoute
   '/maintenance/inspections/$inspectionId': typeof AuthedMaintenanceInspectionsInspectionIdRoute
   '/maintenance/squawks/$squawkId': typeof AuthedMaintenanceSquawksSquawkIdRoute
   '/maintenance/work-orders/$workOrderId': typeof AuthedMaintenanceWorkOrdersWorkOrderIdRoute
@@ -625,6 +634,7 @@ export interface FileRoutesById {
   '/_authed/compliance_/rules/$currencyTypeId': typeof AuthedComplianceRulesCurrencyTypeIdRoute
   '/_authed/developer_/organizations/$orgId': typeof AuthedDeveloperOrganizationsOrgIdRoute
   '/_authed/integrations/zoom/callback': typeof AuthedIntegrationsZoomCallbackRoute
+  '/_authed/maintenance_/compliance/binder': typeof AuthedMaintenanceComplianceBinderRoute
   '/_authed/maintenance_/inspections/$inspectionId': typeof AuthedMaintenanceInspectionsInspectionIdRoute
   '/_authed/maintenance_/squawks/$squawkId': typeof AuthedMaintenanceSquawksSquawkIdRoute
   '/_authed/maintenance_/work-orders/$workOrderId': typeof AuthedMaintenanceWorkOrdersWorkOrderIdRoute
@@ -695,6 +705,7 @@ export interface FileRouteTypes {
     | '/compliance/rules/$currencyTypeId'
     | '/developer/organizations/$orgId'
     | '/integrations/zoom/callback'
+    | '/maintenance/compliance/binder'
     | '/maintenance/inspections/$inspectionId'
     | '/maintenance/squawks/$squawkId'
     | '/maintenance/work-orders/$workOrderId'
@@ -763,6 +774,7 @@ export interface FileRouteTypes {
     | '/compliance/rules/$currencyTypeId'
     | '/developer/organizations/$orgId'
     | '/integrations/zoom/callback'
+    | '/maintenance/compliance/binder'
     | '/maintenance/inspections/$inspectionId'
     | '/maintenance/squawks/$squawkId'
     | '/maintenance/work-orders/$workOrderId'
@@ -832,6 +844,7 @@ export interface FileRouteTypes {
     | '/_authed/compliance_/rules/$currencyTypeId'
     | '/_authed/developer_/organizations/$orgId'
     | '/_authed/integrations/zoom/callback'
+    | '/_authed/maintenance_/compliance/binder'
     | '/_authed/maintenance_/inspections/$inspectionId'
     | '/_authed/maintenance_/squawks/$squawkId'
     | '/_authed/maintenance_/work-orders/$workOrderId'
@@ -1270,6 +1283,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthedIntegrationsZoomCallbackRouteImport
       parentRoute: typeof AuthedRoute
     }
+    '/_authed/maintenance_/compliance/binder': {
+      id: '/_authed/maintenance_/compliance/binder'
+      path: '/maintenance/compliance/binder'
+      fullPath: '/maintenance/compliance/binder'
+      preLoaderRoute: typeof AuthedMaintenanceComplianceBinderRouteImport
+      parentRoute: typeof AuthedRoute
+    }
     '/_authed/maintenance_/inspections/$inspectionId': {
       id: '/_authed/maintenance_/inspections/$inspectionId'
       path: '/maintenance/inspections/$inspectionId'
@@ -1379,6 +1399,7 @@ interface AuthedRouteChildren {
   AuthedComplianceRulesCurrencyTypeIdRoute: typeof AuthedComplianceRulesCurrencyTypeIdRoute
   AuthedDeveloperOrganizationsOrgIdRoute: typeof AuthedDeveloperOrganizationsOrgIdRoute
   AuthedIntegrationsZoomCallbackRoute: typeof AuthedIntegrationsZoomCallbackRoute
+  AuthedMaintenanceComplianceBinderRoute: typeof AuthedMaintenanceComplianceBinderRoute
   AuthedMaintenanceInspectionsInspectionIdRoute: typeof AuthedMaintenanceInspectionsInspectionIdRoute
   AuthedMaintenanceSquawksSquawkIdRoute: typeof AuthedMaintenanceSquawksSquawkIdRoute
   AuthedMaintenanceWorkOrdersWorkOrderIdRoute: typeof AuthedMaintenanceWorkOrdersWorkOrderIdRoute
@@ -1435,6 +1456,8 @@ const AuthedRouteChildren: AuthedRouteChildren = {
   AuthedDeveloperOrganizationsOrgIdRoute:
     AuthedDeveloperOrganizationsOrgIdRoute,
   AuthedIntegrationsZoomCallbackRoute: AuthedIntegrationsZoomCallbackRoute,
+  AuthedMaintenanceComplianceBinderRoute:
+    AuthedMaintenanceComplianceBinderRoute,
   AuthedMaintenanceInspectionsInspectionIdRoute:
     AuthedMaintenanceInspectionsInspectionIdRoute,
   AuthedMaintenanceSquawksSquawkIdRoute: AuthedMaintenanceSquawksSquawkIdRoute,

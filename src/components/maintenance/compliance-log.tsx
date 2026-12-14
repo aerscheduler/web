@@ -1,11 +1,11 @@
 import { useState } from "react";
+import { Link } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Download, Paperclip, Printer } from "lucide-react";
 import { toast } from "sonner";
-import type { ComplianceExportBundle, MaintenanceComplianceRecord } from "@/types/api";
+import type { MaintenanceComplianceRecord } from "@/types/api";
 import { resourceLabel } from "@/types/api";
 import {
-  fetchComplianceExportBundle,
   pageRows,
   useComplianceRecord,
   useComplianceRecordsPage,
@@ -23,7 +23,6 @@ import { EmptyState, ErrorState, TableSkeleton } from "@/components/states";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { ComplianceBinderDialog } from "@/components/maintenance/compliance-binder-dialog";
 import { ComplianceRecordSheet } from "@/components/maintenance/compliance-record-sheet";
 
 /**
@@ -74,10 +73,6 @@ export function ComplianceLog({
   const activeSearch = q?.trim() || undefined;
 
   const [exportingCsv, setExportingCsv] = useState(false);
-  const [binderOpen, setBinderOpen] = useState(false);
-  const [binderLoading, setBinderLoading] = useState(false);
-  const [binderError, setBinderError] = useState<string | null>(null);
-  const [binderBundle, setBinderBundle] = useState<ComplianceExportBundle | null>(null);
 
   async function handleExportCsv() {
     setExportingCsv(true);
@@ -107,29 +102,10 @@ export function ComplianceLog({
     }
   }
 
-  async function loadBinder() {
-    setBinderLoading(true);
-    setBinderError(null);
-    try {
-      const bundle = await fetchComplianceExportBundle({
-        resourceId: activeResourceIds,
-        q: activeSearch,
-      });
-      setBinderBundle(bundle);
-    } catch (err) {
-      setBinderBundle(null);
-      setBinderError(
-        err instanceof Error ? err.message : "Could not load the compliance binder."
-      );
-    } finally {
-      setBinderLoading(false);
-    }
-  }
-
-  function handleOpenBinder() {
-    setBinderOpen(true);
-    void loadBinder();
-  }
+  const binderSearch: { resourceId?: string; q?: string } = {
+    ...(activeResourceIds?.length ? { resourceId: activeResourceIds.join(",") } : {}),
+    ...(activeSearch ? { q: activeSearch } : {}),
+  };
 
   if (listQ.isLoading) {
     return (
@@ -170,10 +146,12 @@ export function ComplianceLog({
       {/* SAID HERE, not in a footnote. A school that believes this log IS their AD status is
           the one failure in this feature that could actually hurt somebody. Since the AD library
           (2026-10-16) the status is Fleet ADs and the AD status report; this log is the history. */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-0.5 pb-2">
-        <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          Every inspection signed off here, newest first. This is the history; which ADs apply to
-          each aircraft is in Fleet ADs and the AD status report.
+      <div className="flex shrink-0 items-center justify-between gap-3 px-0.5 pb-2">
+        <p className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+          <span className="truncate">
+            Every inspection signed off here, newest first. This is the history; which ADs apply to
+            each aircraft is in Fleet ADs and the AD status report.
+          </span>
           <DocsHint topic="compliance-log-scope" />
         </p>
         {canExport && (
@@ -188,9 +166,11 @@ export function ComplianceLog({
               <Download className="size-3.5" />
               {exportingCsv ? "Exporting..." : "Export CSV"}
             </Button>
-            <Button type="button" variant="outline" size="sm" onClick={handleOpenBinder}>
-              <Printer className="size-3.5" />
-              Print 91.417 Binder
+            <Button asChild variant="outline" size="sm">
+              <Link to="/maintenance/compliance/binder" search={binderSearch}>
+                <Printer className="size-3.5" />
+                91.417 Binder
+              </Link>
             </Button>
             <DocsHint topic="compliance-export" />
           </div>
@@ -232,19 +212,6 @@ export function ComplianceLog({
         open={openId != null}
         onOpenChange={(o) => !o && onOpenId(null)}
       />
-
-      {canExport && (
-        <ComplianceBinderDialog
-          bundle={binderBundle}
-          loading={binderLoading}
-          error={binderError}
-          filteredAircraftCount={resourceId?.length ?? 0}
-          searchQuery={activeSearch}
-          open={binderOpen}
-          onOpenChange={setBinderOpen}
-          onRetry={() => void loadBinder()}
-        />
-      )}
     </div>
   );
 }

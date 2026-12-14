@@ -9,11 +9,9 @@ import {
   Pencil,
   PlaneTakeoff,
   Plus,
-  Search,
   Trash2,
   TrendingUp,
   Users,
-  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import type {
@@ -38,6 +36,11 @@ import { DataTable } from "@/components/data-table";
 import { DetailCard } from "@/components/detail/detail-page";
 import { MetricRow, MetricTile } from "@/components/detail/metric-tile";
 import { DocsHint } from "@/components/docs-hint";
+import {
+  ListSearchBar,
+  type FacetDef,
+  type ListFilterValues,
+} from "@/components/list-filters";
 import { AttachmentPreview } from "@/components/maintenance/squawk-attachments";
 import { SquawkFileInput } from "@/components/maintenance/squawk-file-input";
 import { EmptyState, ErrorState, TableSkeleton } from "@/components/states";
@@ -578,11 +581,43 @@ export function ResourceExpenses({ resource }: { resource: Resource }) {
 
   const [preset, setPreset] = useState<ExpenseRangePreset>("12m");
   const [search, setSearch] = useState("");
-  const [categoryFilter, setCategoryFilter] = useState<AircraftExpenseCategory | "">("");
-  const [costTypeFilter, setCostTypeFilter] = useState<AircraftExpenseCostType | "">("");
+  const [facetValues, setFacetValues] = useState<ListFilterValues>({});
   const [sheetOpen, setSheetOpen] = useState(false);
   const [editing, setEditing] = useState<AircraftExpense | null>(null);
   const [viewingReceipts, setViewingReceipts] = useState<AircraftExpense | null>(null);
+
+  const categoryFilter = (
+    typeof facetValues.category === "string" ? facetValues.category : ""
+  ) as AircraftExpenseCategory | "";
+  const costTypeFilter = (
+    typeof facetValues.costType === "string" ? facetValues.costType : ""
+  ) as AircraftExpenseCostType | "";
+
+  const facetDefs = useMemo<FacetDef[]>(
+    () => [
+      {
+        kind: "select",
+        key: "category",
+        label: "Category",
+        allLabel: "All categories",
+        options: EXPENSE_CATEGORY_ORDER.map((c) => ({
+          value: c,
+          label: EXPENSE_CATEGORY_LABEL[c],
+        })),
+      },
+      {
+        kind: "select",
+        key: "costType",
+        label: "Cost type",
+        allLabel: "All types",
+        options: [
+          { value: "variable", label: "Variable" },
+          { value: "fixed", label: "Fixed" },
+        ],
+      },
+    ],
+    []
+  );
 
   const windowRange = useMemo(() => expenseRangeWindow(preset), [preset]);
   const filter = useMemo(
@@ -927,67 +962,15 @@ export function ResourceExpenses({ resource }: { resource: Resource }) {
 
       {/* Filter bar + Expenses table */}
       <div className="space-y-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative min-w-[200px] flex-1">
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search vendor or description..."
-              className="h-9 pl-8 pr-8"
-            />
-            {search && (
-              <button
-                type="button"
-                aria-label="Clear search"
-                onClick={() => setSearch("")}
-                className="absolute top-1/2 right-2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-              >
-                <X className="size-3.5" />
-              </button>
-            )}
-          </div>
-
-          <select
-            aria-label="Filter by category"
-            className="h-9 rounded-md border border-input bg-background px-2.5 text-sm"
-            value={categoryFilter}
-            onChange={(e) => setCategoryFilter(e.target.value as AircraftExpenseCategory | "")}
-          >
-            <option value="">All categories</option>
-            {EXPENSE_CATEGORY_ORDER.map((c) => (
-              <option key={c} value={c}>
-                {EXPENSE_CATEGORY_LABEL[c]}
-              </option>
-            ))}
-          </select>
-
-          <select
-            aria-label="Filter by cost type"
-            className="h-9 rounded-md border border-input bg-background px-2.5 text-sm"
-            value={costTypeFilter}
-            onChange={(e) => setCostTypeFilter(e.target.value as AircraftExpenseCostType | "")}
-          >
-            <option value="">All types</option>
-            <option value="variable">Variable</option>
-            <option value="fixed">Fixed</option>
-          </select>
-
-          {hasFilters && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => {
-                setSearch("");
-                setCategoryFilter("");
-                setCostTypeFilter("");
-              }}
-            >
-              Reset
-            </Button>
-          )}
-        </div>
+        <ListSearchBar
+          value={search}
+          onChange={setSearch}
+          placeholder="Search vendor or description..."
+          aria-label="Search aircraft expenses"
+          facets={facetDefs}
+          filterValues={facetValues}
+          onFilterChange={setFacetValues}
+        />
 
         {listQ.isLoading ? (
           <Card className="overflow-hidden">

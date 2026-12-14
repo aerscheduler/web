@@ -1,14 +1,17 @@
 import * as React from "react";
 import { Link } from "@tanstack/react-router";
+import type { ColumnDef } from "@tanstack/react-table";
 import { format, parseISO } from "date-fns";
 import { AlertTriangle, CalendarDays, Gauge, Loader2, MoreHorizontal, Plus, RotateCcw, ShieldAlert } from "lucide-react";
 import { toast } from "sonner";
 import type { AircraftComponent, AircraftComponentInput, ComponentLife, OwnerComponent, Resource } from "@/types/api";
 import { useAircraftComponents, useDeleteAircraftComponent, useSaveAircraftComponent } from "@/features/queries";
 import { useAuth } from "@/lib/auth";
+import { useClientPage, usePaging } from "@/lib/paging";
 import { canOpenWorkOrders, canSeeShop } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
 import { useConfirm } from "@/components/confirm-dialog";
+import { DataTable } from "@/components/data-table";
 import { CardEmpty, CardSkeleton, DetailCard } from "@/components/detail/detail-page";
 import { DocsHint } from "@/components/docs-hint";
 import { ResponsiveModal } from "@/components/responsive-modal";
@@ -17,6 +20,7 @@ import { Field } from "@/components/settings/parts";
 import { ChipMenu, DateChip } from "@/components/property-chips";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -121,11 +125,13 @@ export function ResourceComponents({ resource }: { resource: Resource }) {
   const save = useSaveAircraftComponent(resource.id);
   const del = useDeleteAircraftComponent(resource.id);
   const confirm = useConfirm();
-  if (!readable) return null;
+  const all = React.useMemo(() => q.data ?? [], [q.data]);
+  const on = React.useMemo(() => all.filter((c) => !c.removedOn), [all]);
+  const off = React.useMemo(() => all.filter((c) => !!c.removedOn), [all]);
+  const visibleRows = React.useMemo(() => [...on, ...(showRemoved ? off : [])], [on, off, showRemoved]);
+  const paging = usePaging({ resetKey: showRemoved, pageSize: 25 });
+  const paged = useClientPage(visibleRows, paging);
 
-  const all = q.data ?? [];
-  const on = all.filter((c) => !c.removedOn);
-  const off = all.filter((c) => !!c.removedOn);
   const pastLimit = on.filter((c) => c.life.status === "overdue").length;
   const nearLimit = on.filter((c) => c.life.status === "dueSoon").length;
 
@@ -153,6 +159,125 @@ export function ResourceComponents({ resource }: { resource: Resource }) {
       toast.error(e instanceof Error ? e.message : "Couldn't put it back on.");
     }
   }
+
+  const columns = React.useMemo<ColumnDef<AircraftComponent, unknown>[]>(() => {
+    const base: ColumnDef<AircraftComponent, unknown>[] = [
+      {
+        id: "component",
+        header: "Component",
+        cell: ({ row }) => {
+          const c = row.original;
+          const open = c.inspections.find((i) => i.reminderId != null);
+          const sub = describe(c);
+          return (
+            <div className="min-w-0 max-w-[18rem]">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="truncate text-[13px] font-medium">{c.name}</span>
+                {c.life.status === "overdue" && c.groundAtLimit && (
+                  <span
+                    className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-warning"
+                    title="Reaching its limit grounds the aircraft."
+                  >
+                    <AlertTriangle className="size-3" /> Grounds
+                  </span>
+                )}
+                {open && (
+                  <Link
+                    to="/maintenance/inspections/$inspectionId"
+                    params={{ inspectionId: String(open.reminderId) }}
+                    onClick={(e) => e.stopPropagation()}
+                    className="shrink-0 text-[12px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+                    title="The inspection that tracks its limit"
+                  >
+                    Inspection
+                  </Link>
+                )}
+              </div>
+              {sub && <p className="truncate text-[12px] text-muted-foreground">{sub}</p>}
+            </div>
+          );
+        },
+      },
+      {
+        id: "detail",
+        header: "Time & limit",
+        cell: ({ row }) => {
+          const c = row.original;
+          return (
+            <span className="text-xs text-muted-foreground">
+              {c.removedOn
+                ? `Came off ${day(c.removedOn)}${c.life.timeNow != null ? `, ${componentHours(c.life.timeNow)} h ${c.timeSince === "overhaul" ? "since overhaul" : "since new"}` : ""}`
+                : lifeDetail(c)}
+            </span>
+          );
+        },
+      },
+      {
+        id: "remaining",
+        header: "Remaining",
+        cell: ({ row }) => {
+          const c = row.original;
+          const tone: Tone = c.life.status;
+          return (
+            <div className="min-w-[9rem] space-y-1">
+              <div className={cn("text-[13px] tabular-nums", FIGURE[tone])} data-testid="component-life">
+                {lifeFigure(c.life)}
+              </div>
+              {!c.removedOn && (
+                <div className="h-1 w-full overflow-hidden rounded-full bg-border">
+                  <div
+                    className={cn("h-full rounded-full transition-[width]", RAIL[tone])}
+                    style={{ width: `${lifePercent(c)}%` }}
+                  />
+                </div>
+              )}
+            </div>
+          );
+        },
+      },
+    ];
+
+    if (editable) {
+      base.push({
+        id: "actions",
+        header: "",
+        cell: ({ row }) => {
+          const c = row.original;
+          return (
+            <div className="flex justify-end" onClick={(e) => e.stopPropagation()}>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="ghost" size="icon" aria-label={`More for ${c.name}`}>
+                    <MoreHorizontal className="size-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onSelect={() => setEditing(c)}>Edit</DropdownMenuItem>
+                  {c.removedOn ? (
+                    <DropdownMenuItem onSelect={() => void putBack(c)}>
+                      <RotateCcw className="size-4" /> Put back on
+                    </DropdownMenuItem>
+                  ) : (
+                    <DropdownMenuItem onSelect={() => setRemoving(c)}>
+                      Record it came off
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuItem variant="destructive" onSelect={() => void remove(c)}>
+                    Delete
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
+          );
+        },
+      });
+    }
+
+    return base;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- handlers scoped to resource.id
+  }, [editable, resource.id]);
+
+  if (!readable) return null;
 
   return (
     <>
@@ -191,46 +316,94 @@ export function ResourceComponents({ resource }: { resource: Resource }) {
             )}
           </CardEmpty>
         ) : (
-          <>
+          <div className="space-y-3">
             {on.length > 0 && (
-              <div className="mb-3 flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {pastLimit > 0 && <Badge variant="warning">{pastLimit} past limit</Badge>}
                 {nearLimit > 0 && <Badge variant="warning">{nearLimit} near limit</Badge>}
                 <span className="text-xs text-muted-foreground">{on.length} on the aircraft</span>
               </div>
             )}
-            <ul className="divide-y divide-border" aria-label="Components">
-              {[...on, ...(showRemoved ? off : [])].map((c) => (
-                <ComponentRow
-                  key={c.id}
-                  component={c}
-                  onOpen={editable ? () => setEditing(c) : undefined}
-                  actions={
-                    editable ? (
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button variant="ghost" size="icon" aria-label={`More for ${c.name}`}>
-                            <MoreHorizontal className="size-4" />
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
-                          <DropdownMenuItem onSelect={() => setEditing(c)}>Edit</DropdownMenuItem>
-                          {c.removedOn ? (
-                            <DropdownMenuItem onSelect={() => void putBack(c)}>
-                              <RotateCcw className="size-4" /> Put back on
-                            </DropdownMenuItem>
-                          ) : (
-                            <DropdownMenuItem onSelect={() => setRemoving(c)}>Record it came off</DropdownMenuItem>
+            <DataTable
+              columns={columns}
+              data={paged.rows}
+              paging={paging}
+              total={paged.total}
+              emptyMessage="No components recorded."
+              rowTestId={(c) => `component-${c.id}`}
+              onRowClick={editable ? (c) => setEditing(c) : undefined}
+              mobileCard={(c) => {
+                const tone: Tone = c.life.status;
+                const open = c.inspections.find((i) => i.reminderId != null);
+                return (
+                  <Card
+                    className={cn("p-3", editable && "cursor-pointer")}
+                    data-testid={`component-${c.id}`}
+                    onClick={editable ? () => setEditing(c) : undefined}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate text-sm font-medium">{c.name}</span>
+                          {c.life.status === "overdue" && c.groundAtLimit && (
+                            <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-warning">
+                              <AlertTriangle className="size-3" /> Grounds
+                            </span>
                           )}
-                          <DropdownMenuItem onSelect={() => void remove(c)}>Delete</DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    ) : undefined
-                  }
-                />
-              ))}
-            </ul>
-          </>
+                        </div>
+                        {describe(c) && (
+                          <div className="truncate text-xs text-muted-foreground">{describe(c)}</div>
+                        )}
+                      </div>
+                      <span className={cn("shrink-0 text-[13px] tabular-nums", FIGURE[tone])} data-testid="component-life">
+                        {lifeFigure(c.life)}
+                      </span>
+                    </div>
+                    <div className="mt-1.5 text-xs text-muted-foreground">
+                      {c.removedOn
+                        ? `Came off ${day(c.removedOn)}`
+                        : lifeDetail(c)}
+                    </div>
+                    {(open || editable) && (
+                      <div className="mt-2 flex items-center justify-between gap-2" onClick={(e) => e.stopPropagation()}>
+                        {open ? (
+                          <Link
+                            to="/maintenance/inspections/$inspectionId"
+                            params={{ inspectionId: String(open.reminderId) }}
+                            className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+                          >
+                            Inspection
+                          </Link>
+                        ) : <span />}
+                        {editable && (
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button variant="ghost" size="icon" aria-label={`More for ${c.name}`}>
+                                <MoreHorizontal className="size-4" />
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end">
+                              <DropdownMenuItem onSelect={() => setEditing(c)}>Edit</DropdownMenuItem>
+                              {c.removedOn ? (
+                                <DropdownMenuItem onSelect={() => void putBack(c)}>
+                                  <RotateCcw className="size-4" /> Put back on
+                                </DropdownMenuItem>
+                              ) : (
+                                <DropdownMenuItem onSelect={() => setRemoving(c)}>Record it came off</DropdownMenuItem>
+                              )}
+                              <DropdownMenuItem variant="destructive" onSelect={() => void remove(c)}>
+                                Delete
+                              </DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        )}
+                      </div>
+                    )}
+                  </Card>
+                );
+              }}
+            />
+          </div>
         )}
         {!q.isPending && !q.isError && (
           <button
@@ -252,64 +425,6 @@ export function ResourceComponents({ resource }: { resource: Resource }) {
       )}
       {editable && removing && <ComponentRemovalModal resource={resource} component={removing} onOpenChange={(o) => !o && setRemoving(null)} />}
     </>
-  );
-}
-
-function ComponentRow({ component: c, onOpen, actions }: { component: AircraftComponent; onOpen?: () => void; actions?: React.ReactNode }) {
-  const tone: Tone = c.life.status;
-  const open = c.inspections.find((i) => i.reminderId != null);
-  const body = (
-    <>
-      <div className="flex items-baseline justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="truncate text-[13px] font-medium">{c.name}</span>
-          {c.life.status === "overdue" && c.groundAtLimit && (
-            <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-warning" title="Reaching its limit grounds the aircraft.">
-              <AlertTriangle className="size-3" /> Grounds
-            </span>
-          )}
-        </div>
-        <span className={cn("shrink-0 text-[13px] tabular-nums", FIGURE[tone])} data-testid="component-life">
-          {lifeFigure(c.life)}
-        </span>
-      </div>
-      {describe(c) && <p className="truncate text-[12px] text-muted-foreground">{describe(c)}</p>}
-      <div className="mt-1 flex items-center gap-2.5">
-        {/* Off the aircraft, it has no life to fill: the line says where it stopped. */}
-        {!c.removedOn && (
-          <div className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-border">
-            <div className={cn("h-full rounded-full transition-[width]", RAIL[tone])} style={{ width: `${lifePercent(c)}%` }} />
-          </div>
-        )}
-        <span className={cn("text-[11px] text-muted-foreground", c.removedOn ? "min-w-0" : "shrink-0")}>
-          {c.removedOn
-            ? `Came off ${day(c.removedOn)}${c.life.timeNow != null ? `, ${componentHours(c.life.timeNow)} h ${c.timeSince === "overhaul" ? "since overhaul" : "since new"}` : ""}`
-            : lifeDetail(c)}
-        </span>
-      </div>
-    </>
-  );
-  return (
-    <li className="flex items-start gap-2 py-2.5 first:pt-0 last:pb-0" data-testid={`component-${c.id}`}>
-      {onOpen ? (
-        <button type="button" onClick={onOpen} className="min-w-0 flex-1 text-left hover:opacity-80">
-          {body}
-        </button>
-      ) : (
-        <div className="min-w-0 flex-1">{body}</div>
-      )}
-      {open && (
-        <Link
-          to="/maintenance/inspections/$inspectionId"
-          params={{ inspectionId: String(open.reminderId) }}
-          className="shrink-0 pt-0.5 text-[12px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
-          title="The inspection that tracks its limit"
-        >
-          Inspection
-        </Link>
-      )}
-      {actions && <div className="shrink-0">{actions}</div>}
-    </li>
   );
 }
 
@@ -569,28 +684,83 @@ function ComponentRemovalModal({ resource, component, onOpenChange }: { resource
 
 /** The owner's read-only list on their customer aircraft: each part and its life left. */
 export function OwnerComponentsCard({ components }: { components: OwnerComponent[] | undefined }) {
-  if (!components?.length) return null;
-  return (
-    <DetailCard title="Components" description="Life-limited parts the shop tracks on this aircraft, and the life they have left.">
-      <ul className="divide-y divide-border" aria-label="Components">
-        {components.map((c) => {
+  const rows = React.useMemo(() => components ?? [], [components]);
+  const paging = usePaging({ pageSize: 25 });
+  const paged = useClientPage(rows, paging);
+
+  const columns = React.useMemo<ColumnDef<OwnerComponent, unknown>[]>(
+    () => [
+      {
+        id: "component",
+        header: "Component",
+        cell: ({ row }) => {
+          const c = row.original;
+          const sub = describe(c);
+          return (
+            <div className="min-w-0">
+              <div className="truncate text-[13px] font-medium">{c.name}</div>
+              {sub && <div className="truncate text-[12px] text-muted-foreground">{sub}</div>}
+            </div>
+          );
+        },
+      },
+      {
+        id: "detail",
+        header: "Time & limit",
+        cell: ({ row }) => (
+          <span className="text-xs text-muted-foreground">{lifeDetail(row.original)}</span>
+        ),
+      },
+      {
+        id: "remaining",
+        meta: { numeric: true },
+        header: "Remaining",
+        cell: ({ row }) => {
+          const c = row.original;
           const tone: Tone = c.life.status;
           return (
-            <li key={c.id} className="py-2 text-[13px] first:pt-0 last:pb-0">
-              {/* Name and life on one line, the detail full width below: this card sits in a narrow column. */}
+            <span className={cn("inline-flex items-center justify-end whitespace-nowrap text-[13px] tabular-nums", FIGURE[tone])}>
+              {c.life.binding === "calendar" && c.life.calendar ? (
+                <CalendarDays className="mr-1 inline size-3.5" />
+              ) : null}
+              {lifeFigure(c.life)}
+            </span>
+          );
+        },
+      },
+    ],
+    []
+  );
+
+  if (!components?.length) return null;
+
+  return (
+    <DetailCard title="Components" description="Life-limited parts the shop tracks on this aircraft, and the life they have left.">
+      <DataTable
+        columns={columns}
+        data={paged.rows}
+        paging={paging}
+        total={paged.total}
+        emptyMessage="No components."
+        mobileCard={(c) => {
+          const tone: Tone = c.life.status;
+          return (
+            <Card className="p-3 text-[13px]">
               <div className="flex items-baseline justify-between gap-3">
                 <span className="min-w-0 truncate font-medium">{c.name}</span>
                 <span className={cn("shrink-0 tabular-nums", FIGURE[tone])}>
-                  {c.life.binding === "calendar" && c.life.calendar ? <CalendarDays className="mr-1 inline size-3.5 align-[-2px]" /> : null}
+                  {c.life.binding === "calendar" && c.life.calendar ? (
+                    <CalendarDays className="mr-1 inline size-3.5 align-[-2px]" />
+                  ) : null}
                   {lifeFigure(c.life)}
                 </span>
               </div>
               {describe(c) && <div className="text-[12px] text-muted-foreground">{describe(c)}</div>}
               <div className="text-[12px] text-muted-foreground">{lifeDetail(c)}</div>
-            </li>
+            </Card>
           );
-        })}
-      </ul>
+        }}
+      />
     </DetailCard>
   );
 }

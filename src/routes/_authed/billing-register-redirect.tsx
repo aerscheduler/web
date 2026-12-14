@@ -3,7 +3,7 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { useBilling } from "@/features/queries";
+import { useBilling, useStripeAccountStatus } from "@/features/queries";
 
 /**
  * Where Stripe returns a school owner after Connect onboarding.
@@ -56,8 +56,12 @@ function BillingRegisterRedirectPage() {
   const [attempt, setAttempt] = useState(0);
 
   // No cache to worry about: Stripe sends the browser here as a full page load, so
-  // the app has just booted and React Query starts empty. This is always a live read.
+  // the app has just booted and React Query starts empty. Trigger live Stripe status
+  // reconciliation immediately too so a delayed webhook never bounces the owner back
+  // with a false "setup isn't finished" warning.
   const billing = useBilling();
+  const stripeStatus = useStripeAccountStatus({ enabled: !refusal });
+  const reconciled = useRef(false);
 
   // Strict Mode double-invokes effects, and this one navigates + toasts. Without
   // the latch the owner gets two toasts and a redirect race.
@@ -75,6 +79,15 @@ function BillingRegisterRedirectPage() {
     if (billing.isPending || billing.isFetching) return;
 
     const connected = billing.data?.stripeEnabled === true;
+
+    // Wait for live Stripe reconciliation to finish before declaring setup incomplete,
+    // and refetch billing immediately once Stripe reports the account connected.
+    if (!connected && stripeStatus.isPending) return;
+    if (!connected && stripeStatus.data?.connected && !reconciled.current) {
+      reconciled.current = true;
+      void billing.refetch();
+      return;
+    }
 
     // Not connected yet and we still have retries: the webhook may be in flight.
     if (!connected && !billing.isError && attempt < MAX_ATTEMPTS) {
@@ -106,7 +119,7 @@ function BillingRegisterRedirectPage() {
     }
 
     void navigate({ to: "/settings", search: { tab: "billing" }, replace: true });
-  }, [billing, attempt, navigate, queryClient, refusal]);
+  }, [billing, stripeStatus.isPending, stripeStatus.data?.connected, attempt, navigate, queryClient, refusal]);
 
   return (
     <div className="grid min-h-[60vh] place-items-center px-4">

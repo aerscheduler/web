@@ -20,7 +20,7 @@
  */
 import type { Reservation, Resource, Role } from "@/types/api";
 import { resourceLabel } from "@/types/api";
-import { isStaff } from "@/lib/permissions";
+import { isStaff, isTechnician } from "@/lib/permissions";
 import {
   dateKeyInZone,
   formatTimeInZone,
@@ -31,7 +31,13 @@ import {
 import type { SlotOfferHold } from "@/lib/slot-offer-holds";
 import { holdOverlaps } from "@/lib/slot-offer-holds";
 import { MIN_DURATION_MIN, SLOT_MIN } from "@/lib/scheduling";
-import { hasLiveBill, hasStarted, isRampedIn, isReservationPersonnel } from "./close-out";
+import {
+  hasLiveBill,
+  hasStarted,
+  isRampedIn,
+  isReservationCreator,
+  isReservationPersonnel,
+} from "./close-out";
 import { TYPE_REQUIREMENTS } from "./reservation-shared";
 import { personnelIds } from "./board-filters";
 import { typeLabel } from "./meta";
@@ -119,13 +125,14 @@ function groundingOf(r: Resource | null | undefined): { grounded: boolean; reaso
 /**
  * Can this viewer change this booking's times at all?
  *
- * Mirrors the server's `orgUserCanUpdateReservation` (creator ∪ personnel ∪ admin ∪
- * dispatcher) minus the creator, which the API strips from responses, so the board is
- * strictly more restrictive than the server, which only ever hides an action rather than
- * offering one that 403s.
+ * Mirrors the server's `orgUserCanUpdateReservation`: creator, assigned personnel,
+ * staff (owner/admin/dispatcher), or an active technician for maintenance bookings.
  */
 function mayChange(r: Reservation, roles: Role[], orgUserId: number | null): boolean {
-  return isStaff(roles) || isReservationPersonnel(r, orgUserId);
+  if (r.type === "maintenance" && isTechnician(roles)) {
+    return true;
+  }
+  return isStaff(roles) || isReservationPersonnel(r, orgUserId) || isReservationCreator(r, orgUserId);
 }
 
 /**

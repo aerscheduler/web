@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { useSetReservationPayers } from "@/features/queries";
 import { PILOT_ROLES, type PilotRole, type Reservation, type ReservationPayerInput } from "@/types/api";
 import { billsOnHobbs, readsMeters, hasInstruction } from "./close-out";
+import { sharedSeatLabel } from "./meta";
 import { CloseOutCard } from "./close-out-card";
 import { DocsHint } from "@/components/docs-hint";
 import { Button } from "@/components/ui/button";
@@ -170,6 +171,25 @@ function payersOf(r: Reservation): Party[] {
   // A discovery flight has one customer paying, whoever else is aboard.
   if (r.type === "guest") {
     return (p?.guests ?? []).map((g) => ({ key: `g${g.id}`, name: g.name, guestId: g.id, side: "Guest" }));
+  }
+
+  if (r.type === "shared") {
+    const rawStudents = p?.students ?? [];
+    const rawRenters = p?.renters ?? [];
+    const hasStudents = rawStudents.length > 0;
+    const combined = hasStudents ? [...rawStudents, ...rawRenters] : rawRenters;
+    const seen = new Set<number>();
+    const participants = combined.filter((person) => {
+      if (seen.has(person.id)) return false;
+      seen.add(person.id);
+      return true;
+    });
+    const kind: "Renter" | "Pilot" = hasStudents ? "Pilot" : "Renter";
+    if (participants.length > 0) {
+      return participants.map((person, index) =>
+        asParty(person, sharedSeatLabel(index, participants.length, kind))
+      );
+    }
   }
 
   const students = (p?.students ?? []).map((s) => asParty(s, "Student"));

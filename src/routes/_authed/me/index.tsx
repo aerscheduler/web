@@ -43,6 +43,7 @@ import { WeatherBadge } from "@/components/weather-badge";
 import { ReservationDetailSheet } from "@/components/schedule/reservation-detail-sheet";
 import { CancelReservationDialog } from "@/components/schedule/cancel-reservation-dialog";
 import { ReservationForm } from "@/components/schedule/reservation-form";
+import { isVisibleOnDashboard } from "@/components/schedule/close-out";
 import { InstructionPartnersCard } from "@/components/me/instruction-partners-card";
 import { MyHoursCard } from "@/components/me/my-hours-card";
 import { FindOpenSlotCard } from "@/components/book/find-open-slot-card";
@@ -87,7 +88,7 @@ function MyDayPage() {
   const tech = useTechnicianHome();
 
   const now = new Date();
-  const startISO = startOfDay(now).toISOString();
+  const startISO = startOfDay(addDays(now, -1)).toISOString();
   const endISO = endOfDay(addDays(now, HORIZON_DAYS)).toISOString();
 
   const reservationsQ = useUserReservations(userId, startISO, endISO);
@@ -135,7 +136,7 @@ function MyDayPage() {
   }
 
   const upcoming = reservations
-    .filter((r) => parseISO(r.end).getTime() >= now.getTime())
+    .filter((r) => isVisibleOnDashboard(r, now))
     .sort((a, b) => a.start.localeCompare(b.start));
   const next = upcoming[0] as Reservation | undefined;
   const nextResource = next?.resource ? resourceLabel(next.resource).name : undefined;

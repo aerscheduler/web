@@ -28,6 +28,7 @@ import { AttentionStrip } from "./attention-strip";
 import { useReservationDetail } from "@/components/schedule/use-reservation-detail";
 import { ReservationDetailSheet } from "@/components/schedule/reservation-detail-sheet";
 import { CancelReservationDialog } from "@/components/schedule/cancel-reservation-dialog";
+import { isVisibleOnDashboard } from "@/components/schedule/close-out";
 import { resourceLabel, type Reservation } from "@/types/api";
 import type { ReportFilterInput, OverviewAttention } from "@/types/reports";
 import type { WidgetKey } from "@/types/dashboard";
@@ -130,12 +131,12 @@ const SAMPLE_UPCOMING = [
 function UpcomingWidget({ editing, sample = false }: { editing: boolean; sample?: boolean }) {
   const now = new Date();
   const reservations = useReservations(
-    startOfDay(now).toISOString(),
+    startOfDay(addDays(now, -1)).toISOString(),
     endOfDay(addDays(now, 7)).toISOString()
   );
 
   const upcoming = [...(reservations.data ?? [])]
-    .filter((r) => parseISO(r.end).getTime() >= now.getTime())
+    .filter((r) => isVisibleOnDashboard(r, now))
     .sort((a, b) => a.start.localeCompare(b.start));
 
   const detail = useReservationDetail(upcoming);

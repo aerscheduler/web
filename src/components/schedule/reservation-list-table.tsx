@@ -11,7 +11,7 @@ import { dateKeyInZone } from "@/lib/timezone";
 import { cn } from "@/lib/utils";
 import { BILLING_OPTIONS, billingStatus, type BillingStatus } from "./board-filters";
 import { STATUS_BY_ID, STATUS_RANK, statusOf, statusText, type Status } from "./reservation-list-status";
-import { TYPE_LABEL, TYPE_ORDER } from "./meta";
+import { TYPE_LABEL, TYPE_ORDER, sharedSeatLabel } from "./meta";
 
 /**
  * Bookings as a list rather than a calendar: the dispatch board's List layout and the member's
@@ -205,8 +205,30 @@ function seatedPeople(r: Reservation): { person: WorkspacePerson; seat: string }
   };
   if (p) {
     add(p.instructors, "Instructor");
-    add(p.students, "Student");
-    add(p.renters, "Renter");
+    if (r.type === "shared") {
+      const students = p.students ?? [];
+      const renters = p.renters ?? [];
+      const hasStudents = students.length > 0;
+      const combined = hasStudents ? [...students, ...renters] : renters;
+      const seen = new Set<number>();
+      const participants = combined.filter((ou) => {
+        if (seen.has(ou.id)) return false;
+        seen.add(ou.id);
+        return true;
+      });
+      const kind: "Renter" | "Pilot" = hasStudents ? "Pilot" : "Renter";
+      participants.forEach((ou, index) => {
+        if (!out.has(ou.id)) {
+          out.set(ou.id, {
+            person: { id: ou.id, name: ou.user?.name, profileImage: ou.profileImage ?? null },
+            seat: sharedSeatLabel(index, participants.length, kind),
+          });
+        }
+      });
+    } else {
+      add(p.students, "Student");
+      add(p.renters, "Renter");
+    }
   }
   return [...out.values()];
 }

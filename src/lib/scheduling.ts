@@ -21,6 +21,12 @@
  *    fully-booked resource, not sound.)
  */
 import { addDays, addMinutes, startOfDay } from "date-fns";
+import {
+  isValidTimeZone,
+  startOfDayInZone,
+  wallClockInZone,
+  zonedWallClockToUtc,
+} from "./timezone";
 
 export type Window = { start: Date; end: Date };
 export type RawWindow = { start: string; end: string };
@@ -107,9 +113,38 @@ export function withWindowRestored(windows: Window[] | null, extra: Window | nul
 
 // ── slot grid ────────────────────────────────────────────────────────────────
 
+/** Midnight at the start of `d`'s calendar day in `timeZone` (or local TZ if omitted). */
+function dayStartFor(d: Date, timeZone?: string): Date {
+  if (timeZone && isValidTimeZone(timeZone)) {
+    return startOfDayInZone(d, timeZone);
+  }
+  return startOfDay(d);
+}
+
+/**
+ * Midnight at the start of the calendar day `offsetDays` from `d` in `timeZone`.
+ * Computes the shifted calendar date in UTC and re-anchors to 00:00 in `timeZone`,
+ * so DST transitions (23h / 25h days) resolve to the airport's exact midnight.
+ */
+export function shiftedDayStart(d: Date, offsetDays: number, timeZone?: string): Date {
+  if (timeZone && isValidTimeZone(timeZone)) {
+    const { year, month, day } = wallClockInZone(d, timeZone);
+    const shifted = new Date(Date.UTC(year, month - 1, day + offsetDays));
+    return zonedWallClockToUtc(
+      shifted.getUTCFullYear(),
+      shifted.getUTCMonth() + 1,
+      shifted.getUTCDate(),
+      0,
+      0,
+      timeZone
+    );
+  }
+  return startOfDay(addDays(startOfDay(d), offsetDays));
+}
+
 /** Round a Date UP to the next clock-aligned 15-minute mark (seconds zeroed). */
-function ceilTo15(d: Date): Date {
-  const base = startOfDay(d);
+function ceilTo15(d: Date, timeZone?: string): Date {
+  const base = dayStartFor(d, timeZone);
   const slotMs = SLOT_MIN * 60_000;
   // Work in elapsed milliseconds so sub-minute components round UP too, using
   // differenceInMinutes here would truncate seconds first and round a 09:00:30
@@ -123,9 +158,14 @@ function ceilTo15(d: Date): Date {
  * dropping anything shorter than the minimum bookable duration. When `windows`
  * is `null` (no constraints), the whole day is open.
  */
-export function windowsForDay(windows: Window[] | null, day: Date, now: Date): Window[] {
-  const dayStart = startOfDay(day);
-  const dayEnd = addDays(dayStart, 1); // exclusive next-midnight
+export function windowsForDay(
+  windows: Window[] | null,
+  day: Date,
+  now: Date,
+  timeZone?: string
+): Window[] {
+  const dayStart = dayStartFor(day, timeZone);
+  const dayEnd = shiftedDayStart(day, 1, timeZone); // exclusive next-midnight
   const floor = Math.max(dayStart.getTime(), now.getTime());
   const base: Window[] = windows ?? [{ start: dayStart, end: dayEnd }];
 
@@ -141,9 +181,9 @@ export function windowsForDay(windows: Window[] | null, day: Date, now: Date): W
 }
 
 /** Every clock-aligned 15-min mark in [ceil15(w.start), w.end]. */
-function marksInWindow(w: Window): Date[] {
+function marksInWindow(w: Window, timeZone?: string): Date[] {
   const out: Date[] = [];
-  let t = ceilTo15(w.start);
+  let t = ceilTo15(w.start, timeZone);
   while (t.getTime() <= w.end.getTime()) {
     out.push(t);
     t = addMinutes(t, SLOT_MIN);
@@ -155,10 +195,10 @@ function marksInWindow(w: Window): Date[] {
  * Valid START times for the day: clock-aligned marks that leave at least the
  * minimum duration before the window closes.
  */
-export function startOptions(dayWindows: Window[]): Date[] {
+export function startOptions(dayWindows: Window[], timeZone?: string): Date[] {
   const out: Date[] = [];
   for (const w of dayWindows) {
-    for (const m of marksInWindow(w)) {
+    for (const m of marksInWindow(w, timeZone)) {
       if (addMinutes(m, MIN_DURATION_MIN).getTime() <= w.end.getTime()) out.push(m);
     }
   }
@@ -174,14 +214,65 @@ function windowContaining(dayWindows: Window[], t: Date): Window | null {
 }
 
 /**
+ * Floor for computing valid END options and end-bookability when keeping an existing
+ * reservation's start time (e.g., extending an ongoing/ramped-out flight or one inside
+ * minimumNoticeMinutes). Drops the floor down to `restoreWindow.start` so the window
+ * containing `start` isn't clipped away.
+ */
+export function effectiveEndFloor(
+  bookableFrom: Date,
+  start: Date | null,
+  restoreWindow: Window | null
+): Date {
+  if (restoreWindow && start && start.getTime() === restoreWindow.start.getTime()) {
+    return new Date(Math.min(bookableFrom.getTime(), restoreWindow.start.getTime()));
+  }
+  return bookableFrom;
+}
+
+/**
+ * Whether `end` satisfies the past-end filter when keeping an existing reservation's
+ * start time (future end, or the reservation's existing end time).
+ */
+export function isEndAllowed(
+  end: Date,
+  start: Date,
+  now: Date,
+  restoreWindow: Window | null
+): boolean {
+  if (!restoreWindow || start.getTime() !== restoreWindow.start.getTime()) {
+    return end.getTime() > start.getTime();
+  }
+  const minEndMs = Math.max(start.getTime(), now.getTime());
+  return end.getTime() > minEndMs || end.getTime() === restoreWindow.end.getTime();
+}
+
+/**
+ * Filter candidate end marks when keeping an existing reservation's start time so the
+ * picker never offers end times in the past (while still keeping the reservation's
+ * existing end time if needed).
+ */
+export function filterEndMarks(
+  marks: Date[],
+  start: Date,
+  now: Date,
+  restoreWindow: Window | null
+): Date[] {
+  if (!restoreWindow || start.getTime() !== restoreWindow.start.getTime()) {
+    return marks;
+  }
+  return marks.filter((m) => isEndAllowed(m, start, now, restoreWindow));
+}
+
+/**
  * Valid END times once a START is chosen: marks strictly after the start, up to
  * the end of the SAME contiguous free window (so you can never book across a
  * busy gap). Empty if the start isn't inside any window.
  */
-export function endOptions(dayWindows: Window[], start: Date): Date[] {
+export function endOptions(dayWindows: Window[], start: Date, timeZone?: string): Date[] {
   const w = windowContaining(dayWindows, start);
   if (!w) return [];
-  return marksInWindow(w).filter((m) => m.getTime() > start.getTime());
+  return marksInWindow(w, timeZone).filter((m) => m.getTime() > start.getTime());
 }
 
 /**
@@ -294,17 +385,19 @@ export function endOptionsOnDay(
   windows: Window[] | null,
   start: Date,
   endDay: Date,
-  now: Date
+  now: Date,
+  timeZone?: string
 ): Date[] {
   const w = containingWindow(windows, start, now);
   if (!w) return [];
 
-  const dayStart = startOfDay(endDay);
+  const dayStart = dayStartFor(endDay, timeZone);
+  const dayEnd = shiftedDayStart(endDay, 1, timeZone);
   const from = Math.max(dayStart.getTime(), addMinutes(start, MIN_DURATION_MIN).getTime());
-  const to = Math.min(addDays(dayStart, 1).getTime(), w.end.getTime());
+  const to = Math.min(dayEnd.getTime(), w.end.getTime());
   if (to < from) return [];
 
-  return marksInWindow({ start: new Date(from), end: new Date(to) }).filter(
+  return marksInWindow({ start: new Date(from), end: new Date(to) }, timeZone).filter(
     (m) => m.getTime() > start.getTime()
   );
 }
@@ -316,14 +409,20 @@ export function endOptionsOnDay(
  * not offerable in the first place. An operator picking a date and finding the time list
  * empty learns nothing about why.
  */
-export function lastEndDay(windows: Window[] | null, start: Date, now: Date): Date | null {
+export function lastEndDay(
+  windows: Window[] | null,
+  start: Date,
+  now: Date,
+  timeZone?: string
+): Date | null {
   const w = containingWindow(windows, start, now);
   if (!w) return null;
   // A window ending exactly at midnight cannot host an end time on that midnight's own day,
   // so the last usable day is the one before it. Anything later in the day extends the day.
   const end = w.end;
-  const atMidnight = end.getTime() === startOfDay(end).getTime();
-  return atMidnight ? startOfDay(addDays(end, -1)) : startOfDay(end);
+  const endStart = dayStartFor(end, timeZone);
+  const atMidnight = end.getTime() === endStart.getTime();
+  return atMidnight ? shiftedDayStart(end, -1, timeZone) : endStart;
 }
 
 /**
@@ -364,7 +463,8 @@ export function isBookableAcrossDays(
 export function nextAvailable(
   windows: Window[] | null,
   from: Date,
-  now: Date
+  now: Date,
+  timeZone?: string
 ): Date | null {
   const floor = Math.max(from.getTime(), now.getTime());
   const horizon = addDays(now, MAX_ADVANCE_DAYS).getTime();
@@ -374,7 +474,7 @@ export function nextAvailable(
   for (const w of base) {
     if (w.start.getTime() >= horizon) continue;
     const from2 = Math.max(w.start.getTime(), floor);
-    const mark = ceilTo15(new Date(from2));
+    const mark = ceilTo15(new Date(from2), timeZone);
     if (
       mark.getTime() < horizon &&
       addMinutes(mark, MIN_DURATION_MIN).getTime() <= w.end.getTime() &&

@@ -403,6 +403,41 @@ export function closeOutStep(r: Reservation): CloseOutStep {
 // books the job. The server has always allowed it (`orgUserCanRampOut` checks the creator
 // first), so the console was hiding a button for an action the API grants.
 
+/** Post-end grace window for showing uncompleted reservations on dashboards (30 minutes). */
+export const DASHBOARD_END_GRACE_MS = 30 * 60_000;
+
+/** Max lookback past `end` for keeping unclosed/ramped-out reservations on dashboards (7 days). */
+export const DASHBOARD_RAMPED_OUT_MAX_AGE_MS = 7 * 24 * 60 * 60_000;
+
+/**
+ * Should this reservation appear in a dashboard "Today & upcoming" / "Up next" list?
+ *
+ * - Cancelled bookings are never shown.
+ * - Upcoming and ongoing bookings (`now <= end`) are always shown.
+ * - Completed bookings (`reviewed` or `invoiced`) hide once `now > end`.
+ * - Ramped-out / started bookings awaiting close-out (`rampIn`, or `confirm` / `confirmGuest`
+ *   when `hasStarted(r)`) stay visible up to 7 days past `end` so pilots and staff can close
+ *   them out without ancient forgotten bookings lingering forever.
+ * - Unstarted bookings (including ground lessons with no instructor that never recorded a
+ *   briefing) stay visible for 30 minutes past `end`.
+ */
+export function isVisibleOnDashboard(r: Reservation, now: Date = new Date()): boolean {
+  if (r.cancelledAt) return false;
+  const endMs = Date.parse(r.end);
+  const nowMs = now.getTime();
+  if (!Number.isFinite(endMs)) return false;
+  if (nowMs <= endMs) return true;
+
+  const step = closeOutStep(r);
+  if (step === "reviewed" || step === "invoiced") return false;
+
+  const elapsedMs = nowMs - endMs;
+  if (step === "rampIn" || ((step === "confirm" || step === "confirmGuest") && hasStarted(r))) {
+    return elapsedMs <= DASHBOARD_RAMPED_OUT_MAX_AGE_MS;
+  }
+  return elapsedMs <= DASHBOARD_END_GRACE_MS;
+}
+
 /**
  * Did `orgUserId` book this reservation?
  *
@@ -491,6 +526,9 @@ export function canEditReservation(
   if (r.cancelledAt) return false;
   if (hasStarted(r)) return false;
   if (new Date(r.end).getTime() < now.getTime()) return false;
+  if (r.type === "maintenance" && isTechnician(roles)) {
+    return true;
+  }
   return (
     isStaff(roles) || isReservationPersonnel(r, orgUserId) || isReservationCreator(r, orgUserId)
   );

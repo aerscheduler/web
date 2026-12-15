@@ -122,6 +122,14 @@ export type PersonnelEntry = {
   seat: string;
 };
 
+/** Seat label for the i-th participant on a shared flight. */
+export function sharedSeatLabel(index: number, total: number, kind: "Renter" | "Pilot"): string {
+  if (total <= 1) return kind;
+  if (index === 0) return `Primary ${kind}`;
+  if (index === 1) return `Secondary ${kind}`;
+  return `${kind} ${index + 1}`;
+}
+
 /** Everyone on a booking, in the order the detail surfaces read them out. */
 export function personnelEntries(r: Reservation): PersonnelEntry[] {
   const p = r.personnel;
@@ -129,6 +137,31 @@ export function personnelEntries(r: Reservation): PersonnelEntry[] {
     (list ?? []).flatMap((x) =>
       x.user?.name ? [{ name: x.user.name, orgUserId: x.id, seat }] : []
     );
+
+  if (r.type === "shared") {
+    const students = (p?.students ?? []).filter((x) => Boolean(x.user?.name));
+    const renters = (p?.renters ?? []).filter((x) => Boolean(x.user?.name));
+    const hasStudents = students.length > 0;
+    const combined = hasStudents ? [...students, ...renters] : renters;
+    const seen = new Set<number>();
+    const participants = combined.filter((x) => {
+      if (seen.has(x.id)) return false;
+      seen.add(x.id);
+      return true;
+    });
+    const kind: "Renter" | "Pilot" = hasStudents ? "Pilot" : "Renter";
+    return [
+      ...from(p?.instructors, "Instructor"),
+      ...participants.map((x, index) => ({
+        name: x.user!.name!,
+        orgUserId: x.id,
+        seat: sharedSeatLabel(index, participants.length, kind),
+      })),
+      ...(p?.guests ?? []).flatMap((g) =>
+        g.name ? [{ name: g.name, orgUserId: null, seat: "Guest" }] : []
+      ),
+    ];
+  }
 
   return [
     ...from(p?.instructors, "Instructor"),

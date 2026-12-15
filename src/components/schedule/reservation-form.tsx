@@ -106,6 +106,7 @@ import {
 } from "./recurrence-field";
 
 import {
+  NO_BOOKING_TIME_POLICY,
   TYPE_REQUIREMENTS,
   bookingTimePolicyOf,
   buildReservationInput,
@@ -220,6 +221,7 @@ function PeopleOnSide({
   requirementHint,
   markGrounded,
   help,
+  sharedOffset = 0,
 }: {
   /** Invited-not-joined rows, the way out when nobody can be chosen, and the line saying why. */
   help?: { extra: ComboOption[]; actions: ComboAction[]; note: string | null };
@@ -234,6 +236,8 @@ function PeopleOnSide({
   requirementHint?: string;
   /** Annotates grounded members in the dropdown on aircraft bookings. */
   markGrounded?: boolean;
+  /** Count of shared-flight participants already placed ahead of this side. */
+  sharedOffset?: number;
   type: ReservationType;
   roster: OrganizationUser[] | undefined;
   primaryId: string;
@@ -248,6 +252,24 @@ function PeopleOnSide({
   const max = maxForSide(type, side);
   const chosen = (primaryId ? 1 : 0) + extraIds.filter(Boolean).length;
   const canAddMore = max > 1 && chosen < max && !!primaryId;
+  const headingLabel =
+    type === "shared" && sharedOffset > 0 && chosen <= 1
+      ? sharedOffset === 1
+        ? `Secondary ${label.toLowerCase()}`
+        : `${label} ${sharedOffset + 1}`
+      : max > 1 && chosen > 1
+        ? pluralLabel
+        : label;
+  const primaryPlaceholder =
+    type === "shared"
+      ? sharedOffset === 1
+        ? `Secondary ${label.toLowerCase()}`
+        : sharedOffset > 1
+          ? `${label} ${sharedOffset + 1}`
+          : extraIds.length > 0
+            ? `Primary ${label.toLowerCase()}`
+            : `Assign ${label.toLowerCase()}`
+      : `Assign ${label.toLowerCase()}`;
 
   /** Everyone this picker must not offer: the other sides, plus this side's own picks. */
   const excludeFor = (exceptIndex?: number) =>
@@ -257,7 +279,7 @@ function PeopleOnSide({
     <div className="space-y-1.5">
       <div className="flex items-baseline justify-between gap-2">
         <Label htmlFor={`res-primary-${side}`}>
-          {max > 1 && chosen > 1 ? pluralLabel : label}
+          {headingLabel}
           {requirementHint ? (
             <>
               {" "}
@@ -288,7 +310,7 @@ function PeopleOnSide({
             setExtraIds(rest);
           }
         }}
-        placeholder={`Assign ${label.toLowerCase()}`}
+        placeholder={primaryPlaceholder}
         searchPlaceholder={searchPlaceholder}
         emptyText={emptyText}
       />
@@ -299,29 +321,38 @@ function PeopleOnSide({
       )}
       {help?.note && <p className="text-xs text-muted-foreground">{help.note}</p>}
 
-      {extraIds.map((id, i) => (
-        <div key={`${side}-extra-${i}`} className="flex items-center gap-1.5">
-          <div className="min-w-0 flex-1">
-            <Combobox
-              options={memberOptions(roster, excludeFor(i), markGrounded)}
-              value={id}
-              onChange={(v) => setExtraIds((prev) => prev.map((x, j) => (j === i ? v : x)))}
-              placeholder={`Add another ${label.toLowerCase()}`}
-              searchPlaceholder={searchPlaceholder}
-              emptyText={emptyText}
-            />
+      {extraIds.map((id, i) => {
+        const slotIndex = sharedOffset + i + 1;
+        return (
+          <div key={`${side}-extra-${i}`} className="flex items-center gap-1.5">
+            <div className="min-w-0 flex-1">
+              <Combobox
+                options={memberOptions(roster, excludeFor(i), markGrounded)}
+                value={id}
+                onChange={(v) => setExtraIds((prev) => prev.map((x, j) => (j === i ? v : x)))}
+                placeholder={
+                  type === "shared"
+                    ? slotIndex === 1
+                      ? `Secondary ${label.toLowerCase()}`
+                      : `${label} ${slotIndex + 1}`
+                    : `Add another ${label.toLowerCase()}`
+                }
+                searchPlaceholder={searchPlaceholder}
+                emptyText={emptyText}
+              />
+            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label={`Remove this ${label.toLowerCase()}`}
+              onClick={() => setExtraIds((prev) => prev.filter((_, j) => j !== i))}
+            >
+              <X className="size-4" />
+            </Button>
           </div>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            aria-label={`Remove this ${label.toLowerCase()}`}
-            onClick={() => setExtraIds((prev) => prev.filter((_, j) => j !== i))}
-          >
-            <X className="size-4" />
-          </Button>
-        </div>
-      ))}
+        );
+      })}
 
       {canAddMore && (
         <Button
@@ -535,14 +566,14 @@ export function ReservationForm({
     orgUserId: myOrgUserId,
     rehydrate,
   } = useAuth();
-  const tz = useTimeZone();
+  const tz = useTimeZone(editing?.location);
   const navigate = useNavigate();
 
   //Opt-in per school. Off, the End field is a time on the booking's own day, which is how
   //every booking has worked until now; on, a "Back on" date appears beside it. Read from the
   //org rather than passed in, because it is a property of the school and not of this form,
   //and this is the one booking form both the dispatch and self variants share.
-  const allowMultiDay = organization?.bookingPolicy?.multiDayEnabled ?? false;
+  const orgAllowMultiDay = organization?.bookingPolicy?.multiDayEnabled ?? false;
   const maxUpcomingBookings = organization?.bookingPolicy?.maxFutureBookings ?? null;
   /**
    * The school's shared calendar rules, for the time picker.
@@ -927,13 +958,19 @@ export function ReservationForm({
     ? null
     : type === "rental"
       ? "renters"
-      : type === "guest"
-        ? meIsInstructor
-          ? "instructors"
-          : null // a non-instructor takes a guest up with nobody attached
-        : selfIsInstructor
-          ? "instructors"
-          : "students";
+      : type === "shared"
+        ? isRenter(roles) && !meIsStudent
+          ? "renters"
+          : meIsStudent
+            ? "students"
+            : null
+        : type === "guest"
+          ? meIsInstructor
+            ? "instructors"
+            : null // a non-instructor takes a guest up with nobody attached
+          : selfIsInstructor
+            ? "instructors"
+            : "students";
   /**
    * The side the member picks, i.e. whichever one they are not sitting in, or null
    * when the booking has no second person at all.
@@ -985,13 +1022,16 @@ export function ReservationForm({
   );
   const derivedRating =
     candidates.data?.length === 1 ? (candidates.data[0].course.rating ?? null) : null;
-  const dispatchHasStudent = !!studentId || extraStudentIds.some(Boolean);
+  const dispatchStudentCount = (studentId ? 1 : 0) + extraStudentIds.filter(Boolean).length;
+  const dispatchHasStudent = dispatchStudentCount > 0;
+  const showSharedSelfCoPilot = isSelf && type === "shared" && selfSide != null;
+  const showUnseatedSharedSelf = isSelf && type === "shared" && selfSide == null;
   const showDispatchInstructor =
     !isSelf &&
     TYPE_REQUIREMENTS[type].allows.includes("instructors") &&
     (!typeExclusive || !dispatchHasStudent);
   const showDispatchStudent =
-    !isSelf &&
+    (!isSelf || showUnseatedSharedSelf) &&
     TYPE_REQUIREMENTS[type].allows.includes("students") &&
     (!typeExclusive || !dispatchHasInstructor);
 
@@ -1074,11 +1114,21 @@ export function ReservationForm({
 
   // Everyone assigned must be free for the slot, feed their USER ids to the
   // smart time picker so it intersects their availability with the aircraft's.
+  const selfSeatedInBilledSlot =
+    myOrgUserId != null &&
+    [effectiveStudentId, ...extraStudentIds, effectiveRenterId, ...extraRenterIds]
+      .filter(Boolean)
+      .includes(String(myOrgUserId));
   const relaxNoticeAndHorizon =
-    !isSelf || (selfSide !== "students" && selfSide !== "renters");
+    isStaff(roles) ||
+    type === "maintenance" ||
+    (isSelf
+      ? selfSide !== "students" && selfSide !== "renters"
+      : meIsInstructor && !selfSeatedInBilledSlot);
 
   const personnelUserIds = React.useMemo(() => {
     const allows = TYPE_REQUIREMENTS[type].allows;
+    const includeExtras = !isSelf || type === "shared";
     const ids: number[] = [];
     const add = (id: number | null) => id != null && ids.push(id);
     // Only the sides this type accepts, a picker hidden by a type switch can
@@ -1090,16 +1140,20 @@ export function ReservationForm({
       //EVERY additional person's availability gates the slot too. Missing them would
       //offer a time that half the class can't make, and the server would then reject the
       //booking naming somebody the picker never mentioned.
-      for (const id of extraStudentIds) add(userIdOf(studentsQ.data, id));
+      if (includeExtras) {
+        for (const id of extraStudentIds) add(userIdOf(studentsQ.data, id));
+      }
     }
     if (allows.includes("renters")) {
       add(userIdOf(rentersQ.data, effectiveRenterId));
-      for (const id of extraRenterIds) add(userIdOf(rentersQ.data, id));
+      if (includeExtras) {
+        for (const id of extraRenterIds) add(userIdOf(rentersQ.data, id));
+      }
     }
     //The member themselves may not appear in the lists above (a renter booking a
     //rental isn't in the instructor or student roster), so add them directly.
-    //their own availability still gates the slot.
-    if (isSelf && self && type !== "maintenance" && !ids.includes(self.userId)) {
+    //their own availability still gates the slot when they actually hold a seat.
+    if (isSelf && self && type !== "maintenance" && selfSide != null && !ids.includes(self.userId)) {
       ids.push(self.userId);
     }
     return ids;
@@ -1107,12 +1161,15 @@ export function ReservationForm({
     effectiveInstructorId,
     effectiveStudentId,
     effectiveRenterId,
+    extraStudentIds,
+    extraRenterIds,
     type,
     instructorsQ.data,
     studentsQ.data,
     rentersQ.data,
     isSelf,
     self,
+    selfSide,
   ]);
 
   // Re-seed the form each time it opens (from the draft the board handed us).
@@ -1329,6 +1386,9 @@ export function ReservationForm({
     instructorsQ.data,
   ]);
   const bookingLocationId = resolveLocationId(selectedResource, locationsQ.data);
+  const bookingLocation =
+    locationsQ.data?.find((l) => l.id === bookingLocationId) ?? editing?.location ?? null;
+  const allowMultiDay = orgAllowMultiDay || type === "maintenance";
 
   //Which fleet request has to land before the picker means anything.
   const fleetQ = restrictToApproved ? approvedQ : resourcesQ;
@@ -1467,6 +1527,7 @@ export function ReservationForm({
       errorField === "res-counterpart"
     ) {
       const req = TYPE_REQUIREMENTS[type];
+      const includeExtras = !isSelf || type === "shared";
       const personnel: NonNullable<CreateReservationInput["personnel"]> = {};
       const sideIds = (primary: string, extras: string[]) =>
         [primary, ...extras].filter(Boolean).map((id) => ({ id: Number(id) }));
@@ -1474,18 +1535,20 @@ export function ReservationForm({
         personnel.instructors = [{ id: Number(effectiveInstructorId) }];
       }
       if (effectiveStudentId && req.allows.includes("students")) {
-        personnel.students = sideIds(effectiveStudentId, extraStudentIds);
+        personnel.students = sideIds(effectiveStudentId, includeExtras ? extraStudentIds : []);
       }
       if (effectiveRenterId && req.allows.includes("renters")) {
-        personnel.renters = sideIds(effectiveRenterId, extraRenterIds);
+        personnel.renters = sideIds(effectiveRenterId, includeExtras ? extraRenterIds : []);
       }
       const problem = personnelProblemForType(type, personnel);
       const problemControl = !problem?.side
         ? null
         : isSelf
-          ? counterpartSide === problem.side
+          ? counterpartSide === problem.side || showSharedSelfCoPilot
             ? "res-counterpart"
-            : null
+            : showUnseatedSharedSelf
+              ? `res-primary-${problem.side}`
+              : null
           : `res-primary-${problem.side}`;
       // Clear this field's error as soon as THIS field's rule is satisfied or the
       // underlying validation message changes (e.g. shared 0 -> 1 pilot, or self seat flip).
@@ -1669,13 +1732,14 @@ export function ReservationForm({
       //uneven division.
       const sideIds = (primary: string, extras: string[]) =>
         [primary, ...extras].filter(Boolean).map((id) => ({ id: Number(id) }));
+      const includeExtras = !isSelf || type === "shared";
 
       if (effectiveInstructorId && req.allows.includes("instructors"))
         personnel.instructors = [{ id: Number(effectiveInstructorId) }];
       if (effectiveStudentId && req.allows.includes("students"))
-        personnel.students = sideIds(effectiveStudentId, extraStudentIds);
+        personnel.students = sideIds(effectiveStudentId, includeExtras ? extraStudentIds : []);
       if (effectiveRenterId && req.allows.includes("renters"))
-        personnel.renters = sideIds(effectiveRenterId, extraRenterIds);
+        personnel.renters = sideIds(effectiveRenterId, includeExtras ? extraRenterIds : []);
 
       // The server enforces per-type personnel + resource rules; validate here so
       // the happy path doesn't 400 with an opaque "Reservation type is not valid".
@@ -1689,9 +1753,11 @@ export function ReservationForm({
         const control = !side
           ? null
           : isSelf
-            ? counterpartSide === side
+            ? counterpartSide === side || showSharedSelfCoPilot
               ? "res-counterpart"
-              : null
+              : showUnseatedSharedSelf
+                ? `res-primary-${side}`
+                : null
             : `res-primary-${side}`;
         return fail(message, control);
       }
@@ -1915,12 +1981,19 @@ export function ReservationForm({
             <Select
               value={type}
               onValueChange={(v) => {
+                const nextType = v as ReservationType;
                 // The rules just changed, so a field reddened under the old type is now
                 // making a claim that may no longer be true.
                 setError(null);
                 setErrorField(null);
                 personnelTouched.current = false;
-                setType(v as ReservationType);
+                if (isSelf && type === "shared" && nextType !== "shared") {
+                  setExtraStudentIds([]);
+                  setExtraRenterIds([]);
+                  setStudentId("");
+                  setRenterId("");
+                }
+                setType(nextType);
                 typeTouched.current = true;
               }}
             >
@@ -2069,13 +2142,16 @@ export function ReservationForm({
           }
           personnelUserIds={personnelUserIds}
           allowMultiDay={allowMultiDay}
-          policy={timePolicy}
+          policy={type === "maintenance" ? NO_BOOKING_TIME_POLICY : timePolicy}
           relaxNoticeAndHorizon={relaxNoticeAndHorizon}
           restoreWindow={
             editing ? { start: new Date(editing.start), end: new Date(editing.end) } : null
           }
           excludeReservationId={editing?.id ?? null}
           locationId={bookingLocationId}
+          location={bookingLocation}
+          reservationType={type}
+          applyBookingPolicy={type === "maintenance" ? false : true}
         />
         {error &&
           (errorField === "smart-date" ||
@@ -2191,7 +2267,7 @@ export function ReservationForm({
             {/* A member is already on one side of this booking, so they pick only
                 the other. Dispatch names both. */}
             {isSelf ? (
-              counterpartSide && (
+              counterpartSide ? (
                 <div className="space-y-1.5">
                   <Label htmlFor="res-counterpart">
                     {counterpartSide === "instructors" ? "Instructor" : "Student"}{" "}
@@ -2225,7 +2301,78 @@ export function ReservationForm({
                     </p>
                   )}
                 </div>
-              )
+              ) : showSharedSelfCoPilot ? (() => {
+                const renterRoster = rentersQ.data ?? [];
+                const studentRoster = studentsQ.data ?? [];
+                const seen = new Set<string>(selfOrgUserId ? [selfOrgUserId] : []);
+                const combined: OrganizationUser[] = [];
+                for (const ou of selfSide === "renters"
+                  ? [...renterRoster, ...studentRoster]
+                  : [...studentRoster, ...renterRoster]) {
+                  const key = String(ou.id);
+                  if (seen.has(key)) continue;
+                  seen.add(key);
+                  combined.push(ou);
+                }
+                const coPilotValue =
+                  selfSide === "renters"
+                    ? extraRenterIds[0] || studentId || ""
+                    : extraStudentIds[0] || renterId || "";
+                const coPilotIsPilot =
+                  selfSide === "students" || Boolean(studentId) || extraStudentIds.some(Boolean);
+                const coPilotLabel = coPilotIsPilot ? "Secondary pilot" : "Secondary renter";
+                const onCoPilotChange = (nextId: string) => {
+                  personnelTouched.current = true;
+                  const inRenters = renterRoster.some((m) => String(m.id) === nextId);
+                  const inStudents = studentRoster.some((m) => String(m.id) === nextId);
+                  if (selfSide === "renters") {
+                    if (!nextId) {
+                      setExtraRenterIds([]);
+                      setStudentId("");
+                    } else if (inRenters) {
+                      setStudentId("");
+                      setExtraRenterIds([nextId]);
+                    } else if (inStudents) {
+                      setExtraRenterIds([]);
+                      setStudentId(nextId);
+                    }
+                  } else {
+                    if (!nextId) {
+                      setExtraStudentIds([]);
+                      setRenterId("");
+                    } else if (inStudents) {
+                      setRenterId("");
+                      setExtraStudentIds([nextId]);
+                    } else if (inRenters) {
+                      setExtraStudentIds([]);
+                      setRenterId(nextId);
+                    }
+                  }
+                };
+                return (
+                  <div className="space-y-1.5">
+                    <Label htmlFor="res-counterpart">
+                      {coPilotLabel}{" "}
+                      <span className="font-normal text-muted-foreground">(required)</span>
+                    </Label>
+                    <Combobox
+                      id="res-counterpart"
+                      invalid={errorField === "res-counterpart"}
+                      options={memberOptions(combined, undefined, isAircraftBooking)}
+                      value={coPilotValue}
+                      onChange={onCoPilotChange}
+                      placeholder={`Select ${coPilotLabel.toLowerCase()}…`}
+                      searchPlaceholder="Search pilots…"
+                      emptyText="No pilots found."
+                    />
+                    {error && errorField === "res-counterpart" && (
+                      <p className="text-xs text-destructive" role="alert">
+                        {error}
+                      </p>
+                    )}
+                  </div>
+                );
+              })() : null
             ) : null}
 
             {/* Only the sides this type accepts: a rental has no instructor, a dual has
@@ -2271,10 +2418,10 @@ export function ReservationForm({
                 </div>
               );
             })()}
-            {!isSelf && showDispatchStudent && (
+            {showDispatchStudent && (
               <PeopleOnSide
-                label="Student"
-                pluralLabel="Students"
+                label={type === "shared" ? "Pilot" : "Student"}
+                pluralLabel={type === "shared" ? "Pilots" : "Students"}
                 side="students"
                 invalid={errorField === "res-primary-students"}
                 error={errorField === "res-primary-students" ? error : null}
@@ -2288,15 +2435,17 @@ export function ReservationForm({
                 setExtraIds={setExtraStudentIds}
                 assignedElsewhere={assignedElsewhere("students")}
                 takenOnSide={takenOnSide}
-                searchPlaceholder="Search students…"
-                emptyText={emptySideText("students")}
+                searchPlaceholder={type === "shared" ? "Search pilots…" : "Search students…"}
+                emptyText={type === "shared" ? "No pilots found." : emptySideText("students")}
                 help={sideHelp("students", setDispatchStudentId)}
               />
             )}
-            {!isSelf && TYPE_REQUIREMENTS[type].allows.includes("renters") && (
+            {(!isSelf || showUnseatedSharedSelf) &&
+              TYPE_REQUIREMENTS[type].allows.includes("renters") && (
               <PeopleOnSide
-                label="Renter"
-                pluralLabel="Renters"
+                label={type === "shared" && dispatchHasStudent ? "Pilot" : "Renter"}
+                pluralLabel={type === "shared" && dispatchHasStudent ? "Pilots" : "Renters"}
+                sharedOffset={type === "shared" ? dispatchStudentCount : 0}
                 side="renters"
                 invalid={errorField === "res-primary-renters"}
                 error={errorField === "res-primary-renters" ? error : null}
@@ -2310,7 +2459,9 @@ export function ReservationForm({
                 setExtraIds={setExtraRenterIds}
                 assignedElsewhere={assignedElsewhere("renters")}
                 takenOnSide={takenOnSide}
-                searchPlaceholder="Search renters…"
+                searchPlaceholder={
+                  type === "shared" && dispatchHasStudent ? "Search pilots…" : "Search renters…"
+                }
                 emptyText={emptySideText("renters")}
                 help={sideHelp("renters", setDispatchRenterId)}
               />

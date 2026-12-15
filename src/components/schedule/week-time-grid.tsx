@@ -337,18 +337,27 @@ export function WeekTimeGrid({
               )}
               {placed.map(({ r, track }) => {
                 const { top, height } = blockGeometry(r, tz.zone, startHour, totalMin, dayKey);
+                const gapPx = tracks > 1 ? 1 : 2;
                 const style = {
                   top,
                   height,
                   left: `${((track / tracks) * 100).toFixed(4)}%`,
-                  width: `calc(${(100 / tracks).toFixed(4)}% - 2px)`,
+                  width: `calc(${(100 / tracks).toFixed(4)}% - ${gapPx}px)`,
                 };
                 //The block being carried stays in the layout as an outline, so the column
                 //never re-packs mid-drag.
                 if (held?.reservation.id === r.id) return <WeekGhost key={r.id} style={style} />;
                 return (
                   <div key={r.id} className="absolute" style={style}>
-                    <WeekBlock r={r} onView={onView} marks={marks} drag={drag} geom={geom} />
+                    <WeekBlock
+                      r={r}
+                      onView={onView}
+                      marks={marks}
+                      drag={drag}
+                      geom={geom}
+                      tracks={tracks}
+                      blockHeight={height}
+                    />
                   </div>
                 );
               })}
@@ -476,6 +485,22 @@ function WeekGhost({ style }: { style: React.CSSProperties }) {
   );
 }
 
+/** Strip a redundant leading tail/resource name from the booking title for week blocks. */
+export function weekBlockSubtitle(aircraft: string | null, title: string): string {
+  const trimmed = title.trim();
+  if (!aircraft) return trimmed;
+  const lowerTitle = trimmed.toLowerCase();
+  const lowerAir = aircraft.toLowerCase();
+  if (lowerTitle === lowerAir) return "";
+  if (lowerTitle.startsWith(lowerAir)) {
+    const remainder = trimmed.slice(aircraft.length);
+    if (/^[\s·\-:]/.test(remainder)) {
+      return remainder.replace(/^[\s·\-:]+/, "");
+    }
+  }
+  return trimmed;
+}
+
 function WeekBlock({
   r,
   onView,
@@ -483,6 +508,8 @@ function WeekBlock({
   drag,
   geom,
   floating,
+  tracks = 1,
+  blockHeight,
 }: {
   r: Reservation;
   onView: (r: Reservation) => void;
@@ -491,6 +518,10 @@ function WeekBlock({
   geom: DragGeometry;
   /** The carried copy drawn over the board: lifted, inert, and without its own controls. */
   floating?: boolean;
+  /** How many overlapping tracks share this day column; >1 tightens padding and prioritizes tail. */
+  tracks?: number;
+  /** Rendered pixel height of the block, used to decide whether a third line fits. */
+  blockHeight?: number;
 }) {
   const tz = useTimeZone(r.location);
   const names = personnelNames(r);
@@ -499,6 +530,9 @@ function WeekBlock({
   // generic ("Dual Flight"), so without this the week is a wall of identical blocks.
   // resourceLabel covers simulators and rooms too.
   const aircraft = r.resource ? resourceLabel(r.resource).name : null;
+  const subtitle = weekBlockSubtitle(aircraft, r.title);
+  const compact = !floating && tracks > 1;
+  const tight = !floating && tracks >= 3;
 
   const ability = drag?.abilityFor(r);
   const held = floating ? (drag?.active ?? null) : null;
@@ -550,7 +584,8 @@ function WeekBlock({
         }
       }}
       className={cn(
-        "group relative flex h-full w-full flex-col overflow-hidden rounded-md border border-l-2 px-1.5 py-0.5 text-left shadow-sm transition-colors",
+        "group relative flex h-full w-full flex-col overflow-hidden rounded-md border border-l-2 py-0.5 text-left shadow-sm transition-colors",
+        tight ? "px-0.5" : compact ? "px-1" : "px-1.5",
         BLOCK_CLASS[r.type],
         dimClass(marks, r.id),
         selectedClass(marks, r.id),
@@ -570,13 +605,49 @@ function WeekBlock({
       {drag && !floating && ability?.resizeEnd && (
         <ResizeHandle axis="y" side="end" onPointerDown={(e) => drag.begin(e, r, "resize-end", geom)} />
       )}
-      <span className="truncate text-[11px] font-semibold leading-tight text-foreground">
-        {shopJobOf(r)?.grounded && <GroundedMark className="mr-1 -mt-0.5 align-middle" />}
-        {highlightMatch(aircraft ? `${aircraft} · ${r.title}` : r.title, marks.query)}
-      </span>
+      {aircraft ? (
+        compact ? (
+          <span
+            className={cn(
+              "truncate font-semibold leading-tight text-foreground",
+              tight ? "text-[10px]" : "text-[11px]"
+            )}
+          >
+            {shopJobOf(r)?.grounded && <GroundedMark className="mr-0.5 -mt-0.5 align-middle" />}
+            {highlightMatch(aircraft, marks.query)}
+          </span>
+        ) : (
+          <span className="flex min-w-0 items-baseline gap-1 leading-tight">
+            <span className="max-w-full shrink-0 truncate text-[11px] font-semibold text-foreground">
+              {shopJobOf(r)?.grounded && <GroundedMark className="mr-1 -mt-0.5 align-middle" />}
+              {highlightMatch(aircraft, marks.query)}
+            </span>
+            {subtitle && (
+              <span className="min-w-0 truncate text-[11px] font-medium text-foreground/80">
+                · {highlightMatch(subtitle, marks.query)}
+              </span>
+            )}
+          </span>
+        )
+      ) : (
+        <span
+          className={cn(
+            "truncate font-semibold leading-tight text-foreground",
+            tight ? "text-[10px]" : "text-[11px]"
+          )}
+        >
+          {shopJobOf(r)?.grounded && <GroundedMark className="mr-1 -mt-0.5 align-middle" />}
+          {highlightMatch(r.title, marks.query)}
+        </span>
+      )}
       <span className="truncate text-[10px] leading-tight opacity-80 tabular-nums">
         {floating ? timeRange : tz.time(r.start)}
       </span>
+      {aircraft && compact && subtitle && (blockHeight == null || blockHeight >= 44) && (
+        <span className="truncate text-[10px] leading-tight text-foreground/75">
+          {highlightMatch(subtitle, marks.query)}
+        </span>
+      )}
     </button>
   );
 
@@ -584,12 +655,14 @@ function WeekBlock({
   //callout instead.
   if (floating) return body;
 
+  const tooltipHeading = aircraft ? (subtitle ? `${aircraft} · ${subtitle}` : aircraft) : r.title;
+
   return (
     <Tooltip>
       <TooltipTrigger asChild>{body}</TooltipTrigger>
       <TooltipContent>
         <div className="max-w-[16rem] text-xs">
-          <div className="font-medium">{aircraft ? `${aircraft} · ${r.title}` : r.title}</div>
+          <div className="font-medium">{tooltipHeading}</div>
           <div className="tabular-nums">{timeRange}</div>
           <div className="opacity-80">
             {typeLabel(r.type)}

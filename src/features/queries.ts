@@ -17,6 +17,7 @@ import type {
   CustomerFile,
   OrganizationBillingCurrency,
   OwnFile,
+  ReservationType,
 } from "@/types/api";
 import { setActiveBillingCurrency } from "@/lib/billing-currency";
 import type { InvoiceFile } from "@/types/api";
@@ -3826,15 +3827,19 @@ export function useResourceAvailability(
     excludeReservationId?: number | null;
     locationId?: number | null;
     bookingOnBehalf?: boolean;
+    reservationType?: ReservationType;
+    applyBookingPolicy?: boolean;
   }
 ) {
+  const applyBookingPolicy = opts?.applyBookingPolicy ?? true;
   const query = {
-    applyBookingPolicy: true,
+    applyBookingPolicy,
     ...(opts?.excludeReservationId
       ? { reservationId: opts.excludeReservationId }
       : {}),
     ...(opts?.locationId != null ? { locationId: opts.locationId } : {}),
     ...(opts?.bookingOnBehalf ? { bookingOnBehalf: true } : {}),
+    ...(opts?.reservationType ? { reservationType: opts.reservationType } : {}),
   };
   return useQuery({
     queryKey: [
@@ -3844,6 +3849,8 @@ export function useResourceAvailability(
       opts?.excludeReservationId ?? null,
       opts?.locationId ?? null,
       opts?.bookingOnBehalf ?? false,
+      opts?.reservationType ?? null,
+      applyBookingPolicy,
     ],
     queryFn: () =>
       api<AvailabilityWindow[]>(`/availability/resource/${resourceId}`, {
@@ -3865,22 +3872,36 @@ export function useUsersAvailability(
     excludeReservationId?: number | null;
     locationId?: number | null;
     bookingOnBehalf?: boolean;
+    reservationType?: ReservationType;
+    applyBookingPolicy?: boolean;
   }
 ) {
   const enabled = opts?.enabled ?? true;
   const excludeReservationId = opts?.excludeReservationId ?? null;
   const locationId = opts?.locationId ?? null;
   const bookingOnBehalf = opts?.bookingOnBehalf ?? false;
+  const reservationType = opts?.reservationType ?? null;
+  const applyBookingPolicy = opts?.applyBookingPolicy ?? true;
   return useQueries({
     queries: userIds.map((id) => ({
-      queryKey: ["availability", "user", id, excludeReservationId, locationId, bookingOnBehalf],
+      queryKey: [
+        "availability",
+        "user",
+        id,
+        excludeReservationId,
+        locationId,
+        bookingOnBehalf,
+        reservationType,
+        applyBookingPolicy,
+      ],
       queryFn: () =>
         api<AvailabilityWindow[]>(`/availability/user/${id}`, {
           query: {
-            applyBookingPolicy: true,
+            applyBookingPolicy,
             ...(excludeReservationId ? { reservationId: excludeReservationId } : {}),
             ...(locationId != null ? { locationId } : {}),
             ...(bookingOnBehalf ? { bookingOnBehalf: true } : {}),
+            ...(reservationType ? { reservationType } : {}),
           },
         }),
       enabled: enabled && id != null,

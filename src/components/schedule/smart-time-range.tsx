@@ -1,17 +1,21 @@
 import * as React from "react";
-import { addDays, addMinutes, startOfDay } from "date-fns";
+import { addDays, addMinutes } from "date-fns";
 import {
   dateKeyInZone,
   minutesFromMidnightInZone,
+  startOfDayInZone,
   zonedWallClockToUtc,
 } from "@/lib/timezone";
 import { useTimeZone } from "@/lib/use-timezone";
 import { CalendarClock, Loader2 } from "lucide-react";
 import { useResourceAvailability, useUsersAvailability } from "@/features/queries";
+import type { Location, ReservationType } from "@/types/api";
 import {
   defaultEnd,
+  effectiveEndFloor,
   endOptions,
   endOptionsOnDay,
+  filterEndMarks,
   filterToStartIncrement,
   fixedEndAcrossDays,
   fixedEndInWindow,
@@ -19,10 +23,12 @@ import {
   withWindowRestored,
   isBookable,
   isBookableAcrossDays,
+  isEndAllowed,
   lastEndDay,
   MAX_ADVANCE_DAYS,
   nextAvailable,
   parseWindows,
+  shiftedDayStart,
   startOptions,
   windowsForDay,
   type Window,
@@ -99,6 +105,9 @@ export function SmartTimeRange({
   excludeReservationId = null,
   relaxNoticeAndHorizon = false,
   locationId = null,
+  location = null,
+  reservationType,
+  applyBookingPolicy,
 }: {
   /**
    * Id of the control the parent's validation is complaining about, so it can be marked
@@ -155,8 +164,14 @@ export function SmartTimeRange({
   relaxNoticeAndHorizon?: boolean;
   /** Airport location for weekly hours and booking-policy clipping. */
   locationId?: number | null;
+  /** Airport location object for resolving airport timezone when set. */
+  location?: Location | null;
+  /** Reservation type sent to availability endpoints (e.g. maintenance bypasses flying-day policy). */
+  reservationType?: ReservationType;
+  /** Whether to apply booking policy clipping on availability queries. */
+  applyBookingPolicy?: boolean;
 }) {
-  const tz = useTimeZone();
+  const tz = useTimeZone(location);
   // Captured once so the past-clamp / memo keys stay stable while the form is open.
   const now = React.useMemo(() => new Date(), []);
   const personnelKey = personnelUserIds.join(",");
@@ -178,8 +193,10 @@ export function SmartTimeRange({
    * option list and re-run the reconcile effect below on every keystroke elsewhere in the
    * form. Same reason `restoreKey` exists further down.
    */
-  const noticeFloorMinutes =
-    restoreWindow != null || relaxNoticeAndHorizon ? null : policy.minimumNoticeMinutes;
+  // Notice floor still applies to NEW start times when editing so students cannot move
+  // their start to an arbitrary slot inside the notice window. Keeping the existing start
+  // time is explicitly preserved below via `starts` and `endFloor`.
+  const noticeFloorMinutes = relaxNoticeAndHorizon ? null : policy.minimumNoticeMinutes;
   const bookableFrom = React.useMemo(
     () => (noticeFloorMinutes == null ? now : addMinutes(now, noticeFloorMinutes)),
     [now, noticeFloorMinutes]
@@ -207,17 +224,24 @@ export function SmartTimeRange({
     [tz.zone]
   );
 
+  const effectiveApplyBookingPolicy =
+    applyBookingPolicy ?? (reservationType !== "maintenance");
+
   const resQ = useResourceAvailability(resourceId, {
     enabled: !disabled,
     excludeReservationId,
     locationId,
     bookingOnBehalf: relaxNoticeAndHorizon,
+    reservationType,
+    applyBookingPolicy: effectiveApplyBookingPolicy,
   });
   const userResults = useUsersAvailability(personnelUserIds, {
     enabled: !disabled,
     excludeReservationId,
     locationId,
     bookingOnBehalf: relaxNoticeAndHorizon,
+    reservationType,
+    applyBookingPolicy: effectiveApplyBookingPolicy,
   });
 
   const resUpdated = resQ.dataUpdatedAt;
@@ -258,8 +282,27 @@ export function SmartTimeRange({
   }, [date, tz.zone]);
 
   const dayWindows = React.useMemo(
-    () => (day ? windowsForDay(allWindows, day, bookableFrom) : []),
-    [allWindows, day, bookableFrom]
+    () => (day ? windowsForDay(allWindows, day, bookableFrom, tz.zone) : []),
+    [allWindows, day, bookableFrom, tz.zone]
+  );
+
+  // When keeping an existing reservation's start (e.g. extending an ongoing/ramped-out
+  // booking or one inside minimumNoticeMinutes), drop the floor to restoreWindow.start
+  // so `windowContaining` finds the containing window and End options stay populated.
+  const endFloor = React.useMemo(
+    () => effectiveEndFloor(bookableFrom, start, restoreWindow),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [bookableFrom, start, restoreKey]
+  );
+
+  const endDayWindows = React.useMemo(
+    () =>
+      endFloor.getTime() === bookableFrom.getTime()
+        ? dayWindows
+        : day
+          ? windowsForDay(allWindows, day, endFloor, tz.zone)
+          : [],
+    [endFloor, bookableFrom, dayWindows, day, allWindows, tz.zone]
   );
 
   /**
@@ -268,10 +311,10 @@ export function SmartTimeRange({
    * cannot host a booking at all, which is what keeps it out of `offerableStarts`.
    */
   const endFor = React.useCallback(
-    (dayW: Window[], s: Date): Date | null => {
+    (dayW: Window[], s: Date, floor: Date = bookableFrom): Date | null => {
       if (fixedLength == null) return defaultEnd(dayW, s);
       return allowMultiDay
-        ? fixedEndAcrossDays(allWindows, s, fixedLength, bookableFrom)
+        ? fixedEndAcrossDays(allWindows, s, fixedLength, floor)
         : fixedEndInWindow(dayW, s, fixedLength);
     },
     [fixedLength, allowMultiDay, allWindows, bookableFrom]
@@ -281,7 +324,7 @@ export function SmartTimeRange({
   const offerableStarts = React.useCallback(
     (dayW: Window[]): Date[] => {
       const grid = filterToStartIncrement(
-        valid(startOptions(dayW)),
+        valid(startOptions(dayW, tz.zone)),
         policy.startIncrementMinutes,
         minuteOfDay
       );
@@ -290,23 +333,23 @@ export function SmartTimeRange({
       if (fixedLength == null) return grid;
       return grid.filter((s) => endFor(dayW, s) != null);
     },
-    [policy.startIncrementMinutes, minuteOfDay, fixedLength, endFor]
+    [policy.startIncrementMinutes, minuteOfDay, fixedLength, endFor, tz.zone]
   );
 
   const starts = React.useMemo(() => {
     const offered = offerableStarts(dayWindows);
     if (
       restoreWindow &&
-      start &&
-      start.getTime() === restoreWindow.start.getTime() &&
       date &&
-      dateKeyInZone(start, tz.zone) === date &&
-      !offered.some((s) => s.getTime() === start.getTime())
+      dateKeyInZone(restoreWindow.start, tz.zone) === date &&
+      restoreWindow.end.getTime() > now.getTime() &&
+      !offered.some((s) => s.getTime() === restoreWindow.start.getTime())
     ) {
-      return [start, ...offered];
+      return [restoreWindow.start, ...offered];
     }
     return offered;
-  }, [offerableStarts, dayWindows, restoreWindow, start, date, tz.zone]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [offerableStarts, dayWindows, restoreKey, date, tz.zone, now]);
 
   //The day the booking ENDS on, as "YYYY-MM-DD" at the field. Derived from the current end
   //rather than held as separate state, so it cannot drift out of step with it: whatever the
@@ -336,20 +379,28 @@ export function SmartTimeRange({
     //A fixed length leaves exactly one end. It is still offered as an option rather than
     //rendered as text so the field keeps its shape, and the control is disabled below.
     if (fixedLength != null) {
-      const only = endFor(dayWindows, start);
+      const only = endFor(endDayWindows, start, endFloor);
       return only ? [only] : [];
     }
-    if (!spansDays) return valid(endOptions(dayWindows, start));
-    return endDay ? valid(endOptionsOnDay(allWindows, start, endDay, bookableFrom)) : [];
+    const raw = !spansDays
+      ? valid(endOptions(endDayWindows, start, tz.zone))
+      : endDay
+        ? valid(endOptionsOnDay(allWindows, start, endDay, endFloor, tz.zone))
+        : [];
+    return filterEndMarks(raw, start, now, restoreWindow);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
-    dayWindows,
+    endDayWindows,
     allWindows,
     start,
     spansDays,
     endDay,
-    bookableFrom,
+    endFloor,
     fixedLength,
     endFor,
+    tz.zone,
+    now,
+    restoreKey,
   ]);
 
   //The furthest day this booking could end on, so a date that can only ever produce an
@@ -357,11 +408,11 @@ export function SmartTimeRange({
   //what keeps a trip from being booked straight through somebody else's reservation.
   const maxEndDate = React.useMemo(() => {
     if (!allowMultiDay || !start) return date;
-    const last = lastEndDay(allWindows, start, bookableFrom);
+    const last = lastEndDay(allWindows, start, endFloor, tz.zone);
     const horizon = addDays(now, MAX_ADVANCE_DAYS);
     const capped = last && last.getTime() < horizon.getTime() ? last : horizon;
     return dateKeyInZone(capped, tz.zone);
-  }, [allowMultiDay, allWindows, start, now, bookableFrom, date, tz.zone]);
+  }, [allowMultiDay, allWindows, start, now, endFloor, date, tz.zone]);
 
   /**
    * The earliest OFFERABLE slot from the selected day onward, which may be a later day.
@@ -378,17 +429,17 @@ export function SmartTimeRange({
       policy.startIncrementMinutes == null && fixedLength == null;
     const horizonMs = addDays(now, advanceDays).getTime();
     const scanDays = Math.min(advanceDays, 90);
-    let from = day ? startOfDay(day) : bookableFrom;
+    let from = day ? startOfDayInZone(day, tz.zone) : bookableFrom;
     for (let i = 0; i < scanDays; i++) {
-      const raw = nextAvailable(allWindows, from, bookableFrom);
+      const raw = nextAvailable(allWindows, from, bookableFrom, tz.zone);
       if (!raw) return null;
       if (raw.getTime() > horizonMs) return null;
       if (unconstrained) return raw;
-      const pick = offerableStarts(windowsForDay(allWindows, raw, bookableFrom)).find(
+      const pick = offerableStarts(windowsForDay(allWindows, raw, bookableFrom, tz.zone)).find(
         (s) => s.getTime() >= raw.getTime()
       );
       if (pick) return pick;
-      from = startOfDay(addDays(raw, 1));
+      from = shiftedDayStart(raw, 1, tz.zone);
     }
     return null;
   }, [
@@ -400,6 +451,7 @@ export function SmartTimeRange({
     policy.startIncrementMinutes,
     fixedLength,
     offerableStarts,
+    tz.zone,
   ]);
 
   // Reconcile the selection whenever the loaded availability changes (a refetch,
@@ -423,34 +475,60 @@ export function SmartTimeRange({
     //would call every valid trip unbookable, because that asks whether the end fits inside
     //the START's own day, which is precisely what a trip does not do. It would then "refit"
     //the end back to the same day on every render.
+    const endAllowed = !!end && isEndAllowed(end, start, now, restoreWindow);
     const inWindow = spansDays
-      ? isBookableAcrossDays(allWindows, start, end!, bookableFrom)
-      : !!end && isBookable(dayWindows, start, end);
+      ? !!end && isBookableAcrossDays(allWindows, start, end, endFloor)
+      : !!end && isBookable(endDayWindows, start, end);
     //A fixed length is part of "still valid": an end left over from before the school set
     //the rule, or from a start that has since moved, is a length the server refuses.
     const lengthOk =
       fixedLength == null ||
       (!!end && end.getTime() - start.getTime() === fixedLength * 60_000);
-    if (!inWindow || !lengthOk) {
-      onChange(start, endFor(dayWindows, start));
+    if (!inWindow || !endAllowed || !lengthOk) {
+      const fallbackEnd =
+        fixedLength != null
+          ? endFor(endDayWindows, start, endFloor)
+          : ends[0] ??
+            (restoreWindow &&
+            start.getTime() === restoreWindow.start.getTime() &&
+            isBookableAcrossDays(allWindows, start, restoreWindow.end, endFloor)
+              ? restoreWindow.end
+              : null);
+      onChange(start, fallbackEnd);
     }
   }, [
     loading,
     start,
     end,
     starts,
-    dayWindows,
+    ends,
+    endDayWindows,
     allWindows,
     spansDays,
-    bookableFrom,
+    endFloor,
     fixedLength,
     endFor,
     onChange,
+    now,
+    restoreKey,
   ]);
 
   const pickStart = (iso: string) => {
     const s = new Date(iso);
-    onChange(s, endFor(dayWindows, s));
+    const sFloor = effectiveEndFloor(bookableFrom, s, restoreWindow);
+    const sWindows =
+      sFloor.getTime() === bookableFrom.getTime()
+        ? dayWindows
+        : day
+          ? windowsForDay(allWindows, day, sFloor, tz.zone)
+          : [];
+    const nextEnd =
+      restoreWindow &&
+      s.getTime() === restoreWindow.start.getTime() &&
+      isBookable(sWindows, s, restoreWindow.end)
+        ? restoreWindow.end
+        : endFor(sWindows, s, sFloor);
+    onChange(s, nextEnd);
   };
   const pickEnd = (iso: string) => {
     if (start) onChange(start, new Date(iso));
@@ -469,14 +547,32 @@ export function SmartTimeRange({
     if (!Number.isFinite(yy) || !Number.isFinite(mm) || !Number.isFinite(dd)) return;
     const target = zonedWallClockToUtc(yy, mm, dd, 12, 0, tz.zone);
 
+    const safeFallback =
+      usableDate(end) && isEndAllowed(end, start, now, restoreWindow)
+        ? end
+        : restoreWindow && start.getTime() === restoreWindow.start.getTime()
+          ? restoreWindow.end
+          : endFor(endDayWindows, start, endFloor);
+
     if (next === date) {
-      onChange(start, endFor(dayWindows, start));
+      const sameDayOptions = filterEndMarks(
+        valid(endOptions(endDayWindows, start, tz.zone)),
+        start,
+        now,
+        restoreWindow
+      );
+      onChange(start, sameDayOptions[0] ?? safeFallback);
       return;
     }
 
-    const options = valid(endOptionsOnDay(allWindows, start, target, bookableFrom));
+    const options = filterEndMarks(
+      valid(endOptionsOnDay(allWindows, start, target, endFloor, tz.zone)),
+      start,
+      now,
+      restoreWindow
+    );
     if (!options.length) {
-      onChange(start, endFor(dayWindows, start));
+      onChange(start, safeFallback);
       return;
     }
     //Hold the wall-clock time the operator already chose if that mark exists on the new day,
@@ -491,11 +587,16 @@ export function SmartTimeRange({
   const jumpToNextAvailable = () => {
     if (!next) return;
     onDateChange(dateKeyInZone(next, tz.zone));
-    onChange(next, endFor(windowsForDay(allWindows, next, bookableFrom), next));
+    onChange(next, endFor(windowsForDay(allWindows, next, bookableFrom, tz.zone), next));
   };
 
   const minDate = dateKeyInZone(bookableFrom, tz.zone);
   const maxDate = dateKeyInZone(addDays(now, advanceDays), tz.zone);
+  const todayKey = dateKeyInZone(now, tz.zone);
+  const minEndDate =
+    restoreWindow && start && start.getTime() === restoreWindow.start.getTime() && todayKey > date
+      ? todayKey
+      : date;
   const noSlots = !loading && day != null && starts.length === 0;
   const policyClauses = describeBookingTimePolicy(policy);
 
@@ -554,9 +655,9 @@ export function SmartTimeRange({
             <DatePickerField
               id="smart-end-date"
               value={endDate}
-              //Cannot return before it leaves, and cannot return after the free window it
-              //starts in closes.
-              min={date}
+              //Cannot return before it leaves (or before today on an ongoing multi-day booking),
+              //and cannot return after the free window it starts in closes.
+              min={minEndDate}
               max={maxEndDate}
               disabled={disabled || loading || !start || fixedLength != null}
               onChange={pickEndDate}

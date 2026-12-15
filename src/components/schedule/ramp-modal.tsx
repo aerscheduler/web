@@ -15,6 +15,7 @@ import { DocsHint } from "@/components/docs-hint";
 import { Label } from "@/components/ui/label";
 import { Moon } from "lucide-react";
 import { overnightBilling } from "@/lib/overnight-minimum";
+import { dateKeyInZone } from "@/lib/timezone";
 import { useTimeZone } from "@/lib/use-timezone";
 import type { RampInInput, RampOutInput } from "@/types/api";
 
@@ -58,7 +59,7 @@ export function RampModal({
   reservation: Reservation | null;
   mode: RampMode;
 }) {
-  const tz = useTimeZone();
+  const tz = useTimeZone(reservation?.location);
   const confirm = useConfirm();
   //Only while the modal is open: this is the school's org-wide minimum, and there is no
   //reason to hold it for every closed modal on the board.
@@ -397,22 +398,56 @@ export function RampModal({
         }
         className="space-y-4"
       >
-        {mode === "in" && (review?.hobbsTimeOut != null || review?.tachTimeOut != null) && (
-          <div className="grid grid-cols-2 gap-3 rounded-lg border border-border bg-muted/40 p-3 text-sm">
-            <div>
-              <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                Hobbs out
+        {mode === "in" &&
+          !noMeters &&
+          ((!meterless && (review?.hobbsTimeOut != null || review?.tachTimeOut != null)) ||
+            review?.rampedOutAt != null) && (() => {
+            const hasOutMeters =
+              !meterless && (review?.hobbsTimeOut != null || review?.tachTimeOut != null);
+            const hasOutTime = review?.rampedOutAt != null;
+            return (
+              <div
+                className={
+                  hasOutMeters && hasOutTime
+                    ? "grid grid-cols-2 gap-3 rounded-lg border border-border bg-muted/40 p-3 text-sm sm:grid-cols-3"
+                    : hasOutMeters
+                      ? "grid grid-cols-2 gap-3 rounded-lg border border-border bg-muted/40 p-3 text-sm"
+                      : "grid grid-cols-1 gap-3 rounded-lg border border-border bg-muted/40 p-3 text-sm"
+                }
+              >
+                {hasOutMeters && (
+                  <>
+                    <div>
+                      <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                        Hobbs out
+                      </div>
+                      <div className="tnum mt-0.5 font-medium">{fmtHours(review?.hobbsTimeOut)}</div>
+                    </div>
+                    <div>
+                      <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                        Tach out
+                      </div>
+                      <div className="tnum mt-0.5 font-medium">{fmtHours(review?.tachTimeOut)}</div>
+                    </div>
+                  </>
+                )}
+                {hasOutTime && review?.rampedOutAt && (
+                  <div>
+                    <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                      Ramped out
+                    </div>
+                    <div className="tnum mt-0.5 font-medium">
+                      {dateKeyInZone(review.rampedOutAt, tz.zone) !== dateKeyInZone(new Date(), tz.zone)
+                        ? `${tz.date(review.rampedOutAt, "short")}, `
+                        : ""}
+                      {tz.time(review.rampedOutAt)}
+                      {tz.differs(review.rampedOutAt) ? ` ${tz.label(review.rampedOutAt)}` : ""}
+                    </div>
+                  </div>
+                )}
               </div>
-              <div className="tnum mt-0.5 font-medium">{fmtHours(review?.hobbsTimeOut)}</div>
-            </div>
-            <div>
-              <div className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                Tach out
-              </div>
-              <div className="tnum mt-0.5 font-medium">{fmtHours(review?.tachTimeOut)}</div>
-            </div>
-          </div>
-        )}
+            );
+          })()}
 
         {/* No aircraft, no meters to read, showing two boxes nobody can fill in is what made
             the ground close-out look broken rather than merely blocked. `meterless` is the

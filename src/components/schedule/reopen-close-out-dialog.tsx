@@ -25,6 +25,7 @@ export function ReopenCloseOutDialog({
   onConfirm,
   signOffCount,
   isGuest,
+  isAdminCompleted = false,
   isBusy,
 }: {
   open: boolean;
@@ -32,6 +33,7 @@ export function ReopenCloseOutDialog({
   onConfirm: (reason: string) => void;
   signOffCount: number;
   isGuest: boolean;
+  isAdminCompleted?: boolean;
   isBusy?: boolean;
 }) {
   const [reason, setReason] = useState("");
@@ -42,11 +44,13 @@ export function ReopenCloseOutDialog({
 
   const trimmed = reason.trim();
 
-  const what = isGuest
-    ? "This guest flight will go back to needing a close-out, and you will need to close it out again once you’ve made your changes."
-    : signOffCount === 1
-      ? "The one sign-off on this flight will be cleared, and it will need confirming again once you’ve made your changes."
-      : `All ${signOffCount} sign-offs on this flight will be cleared, and every pilot will need to confirm again once you’ve made your changes.`;
+  const what = isAdminCompleted
+    ? "The administrative zero-charge completion on this booking will be cleared, and it will go back to needing close-out once you’ve made your changes."
+    : isGuest
+      ? "This guest flight will go back to needing a close-out, and you will need to close it out again once you’ve made your changes."
+      : signOffCount === 1
+        ? "The one sign-off on this flight will be cleared, and it will need confirming again once you’ve made your changes."
+        : `All ${signOffCount} sign-offs on this flight will be cleared, and every pilot will need to confirm again once you’ve made your changes.`;
 
   return (
     <ResponsiveModal

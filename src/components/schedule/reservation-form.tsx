@@ -50,6 +50,10 @@ import {
 import { ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import {
+  isIncompleteFlightGroundedReason,
+  isUnpaidInvoicesGroundedReason,
+} from "@/lib/grounding";
+import {
   canViewSquawks,
   deskDefaultReservationType,
   isInstructor as hasInstructorRole,
@@ -162,8 +166,6 @@ function autoTitle(resource: Resource | undefined, type: ReservationType): strin
  * could never be closed out anyway: a review confirmation is keyed on the person, so
  * they sign off once while the close-out waits on two.
  */
-const UNPAID_INVOICES_GROUNDED_REASON = "You have unpaid invoices.";
-
 function memberOptions(
   rows: OrganizationUser[] | undefined,
   exclude?: ReadonlySet<string>,
@@ -2505,7 +2507,10 @@ export function ReservationForm({
               )}
             {groundedPilot && (() => {
               const isSelfGrounded = isSelf && self != null && groundedPilot.id === self.orgUserId;
-              const unpaid = groundedPilot.groundedReason?.trim() === UNPAID_INVOICES_GROUNDED_REASON;
+              const unpaid = isUnpaidInvoicesGroundedReason(groundedPilot.groundedReason);
+              const incompleteFlight = isIncompleteFlightGroundedReason(
+                groundedPilot.groundedReason
+              );
               const pilotName = groundedPilot.user?.name?.trim() || "This pilot";
               return (
                 <div
@@ -2521,6 +2526,12 @@ export function ReservationForm({
                             <span className="font-medium">Your account is grounded</span> for unpaid
                             invoices. Paying them lifts it.
                           </>
+                        ) : incompleteFlight ? (
+                          <>
+                            <span className="font-medium">Your account is grounded</span> because
+                            you have an incomplete flight awaiting close-out. Complete your
+                            outstanding flight close-out to clear this restriction.
+                          </>
                         ) : (
                           <>
                             <span className="font-medium">Your account is grounded</span> from
@@ -2531,6 +2542,11 @@ export function ReservationForm({
                         <>
                           <span className="font-medium">{pilotName} is grounded</span> for unpaid
                           invoices. Paying them lifts it.
+                        </>
+                      ) : incompleteFlight ? (
+                        <>
+                          <span className="font-medium">{pilotName} is grounded</span> for an
+                          incomplete flight awaiting close-out. Completing the close-out lifts it.
                         </>
                       ) : (
                         <>
@@ -2545,6 +2561,14 @@ export function ReservationForm({
                         className="inline-block text-xs font-medium text-foreground underline underline-offset-2"
                       >
                         View invoices
+                      </Link>
+                    )}
+                    {isSelfGrounded && incompleteFlight && (
+                      <Link
+                        to="/me/schedule"
+                        className="inline-block text-xs font-medium text-foreground underline underline-offset-2"
+                      >
+                        Open my schedule
                       </Link>
                     )}
                   </div>

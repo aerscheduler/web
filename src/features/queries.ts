@@ -1224,6 +1224,7 @@ export function useRampOut(id: number) {
       void qc.invalidateQueries({ queryKey: ["reservations"] });
       void qc.invalidateQueries({ queryKey: ["resources"] });
       void qc.invalidateQueries({ queryKey: ["invoices"] });
+      void qc.invalidateQueries({ queryKey: ["members"] });
     },
   });
 }
@@ -1242,6 +1243,7 @@ export function useRampIn(id: number) {
       void qc.invalidateQueries({ queryKey: ["reservations"] });
       void qc.invalidateQueries({ queryKey: ["resources"] });
       void qc.invalidateQueries({ queryKey: ["invoices"] });
+      void qc.invalidateQueries({ queryKey: ["members"] });
     },
   });
 }
@@ -1281,6 +1283,9 @@ export function useConfirmReview(id: number) {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["reservations"] });
       void qc.invalidateQueries({ queryKey: ["invoices"] });
+      void qc.invalidateQueries({ queryKey: ["members"] });
+      void qc.invalidateQueries({ queryKey: ["users"] });
+      void qc.invalidateQueries({ queryKey: ["orgUsers"] });
     },
   });
 }
@@ -1298,6 +1303,39 @@ export function useConfirmReviewGuest(id: number) {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["reservations"] });
       void qc.invalidateQueries({ queryKey: ["invoices"] });
+      void qc.invalidateQueries({ queryKey: ["members"] });
+      void qc.invalidateQueries({ queryKey: ["users"] });
+      void qc.invalidateQueries({ queryKey: ["orgUsers"] });
+    },
+  });
+}
+
+export interface CompleteZeroBalanceInput {
+  note?: string | null;
+}
+
+/**
+ * Administratively complete a zero-balance reservation without requiring pilot PIN sign-offs.
+ * `POST /reservations/:id/completeZeroBalance` with optional `{ note }`.
+ */
+export function useCompleteZeroBalance(id: number) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: CompleteZeroBalanceInput = {}) =>
+      api<Reservation>(`/reservations/${id}/completeZeroBalance`, {
+        method: "POST",
+        body: { note: input.note?.trim() || null },
+      }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["reservations"] });
+      void qc.invalidateQueries({ queryKey: ["invoices"] });
+      void qc.invalidateQueries({ queryKey: ["audit"] });
+      void qc.invalidateQueries({ queryKey: ["members"] });
+      void qc.invalidateQueries({ queryKey: ["users"] });
+      void qc.invalidateQueries({ queryKey: ["orgUsers"] });
+      void qc.invalidateQueries({ queryKey: ["report-run"] });
+      void qc.invalidateQueries({ queryKey: ["report-overview"] });
+      void qc.invalidateQueries({ queryKey: ["report-dashboard-run"] });
     },
   });
 }
@@ -1404,6 +1442,7 @@ export function useReopenCloseOut(id: number) {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["reservations"] });
       void qc.invalidateQueries({ queryKey: ["audit"] });
+      void qc.invalidateQueries({ queryKey: ["members"] });
     },
   });
 }
@@ -1428,6 +1467,7 @@ export function useOverrideReservationPayment(id: number) {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["reservations"] });
       void qc.invalidateQueries({ queryKey: ["audit"] });
+      void qc.invalidateQueries({ queryKey: ["members"] });
     },
   });
 }
@@ -2235,6 +2275,9 @@ export function useUpdateOrganization() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["organization"] });
       void qc.invalidateQueries({ queryKey: ["availability"] });
+      void qc.invalidateQueries({ queryKey: ["members"] });
+      void qc.invalidateQueries({ queryKey: ["users"] });
+      void qc.invalidateQueries({ queryKey: ["orgUsers"] });
     },
   });
 }

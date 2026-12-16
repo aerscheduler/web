@@ -165,6 +165,7 @@ function ReservationBody({ reservation: r }: { reservation: Reservation }) {
               <span className={cn("size-2.5 rounded-full", DOT_CLASS[r.type])} aria-hidden />
               <Badge variant="outline">{typeLabel(r.type)}</Badge>
               {r.cancelledAt && <Badge variant="danger">Cancelled</Badge>}
+              {r.adminCompletedAt && <Badge variant="secondary">Completed (no charge)</Badge>}
             </span>
           }
           subtitle={

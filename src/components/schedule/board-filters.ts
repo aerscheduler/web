@@ -91,7 +91,7 @@ export function billingStatus(r: Reservation): BillingStatus {
   const hasLedger = liveLedgerStakes(r).length > 0;
 
   if (!live.length && !hasLedger) {
-    if (loggedNoTime(r)) return "nothingToBill";
+    if (r.adminCompletedAt != null || loggedNoTime(r)) return "nothingToBill";
     return all.length ? "voided" : "notInvoiced";
   }
 

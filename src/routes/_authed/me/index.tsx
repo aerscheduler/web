@@ -18,11 +18,16 @@ import {
   Wrench,
 } from "lucide-react";
 import { hasActiveOrg, useAuth } from "@/lib/auth";
+import {
+  isIncompleteFlightGroundedReason,
+  isUnpaidInvoicesGroundedReason,
+} from "@/lib/grounding";
 import { useRealtime } from "@/lib/realtime";
 import { bookActionLabel, bookingNouns } from "@/lib/permissions";
 import {
   useAnnouncements,
   useMarkAnnouncementSeen,
+  useMember,
   useMemberInvoices,
   useMyBillingSettings,
   useMyCurrencies,
@@ -43,7 +48,7 @@ import { WeatherBadge } from "@/components/weather-badge";
 import { ReservationDetailSheet } from "@/components/schedule/reservation-detail-sheet";
 import { CancelReservationDialog } from "@/components/schedule/cancel-reservation-dialog";
 import { ReservationForm } from "@/components/schedule/reservation-form";
-import { isVisibleOnDashboard } from "@/components/schedule/close-out";
+import { findPendingCloseOutFlight, isVisibleOnDashboard } from "@/components/schedule/close-out";
 import { InstructionPartnersCard } from "@/components/me/instruction-partners-card";
 import { MyHoursCard } from "@/components/me/my-hours-card";
 import { FindOpenSlotCard } from "@/components/book/find-open-slot-card";
@@ -76,7 +81,7 @@ const HORIZON_DAYS = 30;
 const MAX_UPCOMING = 6;
 
 function MyDayPage() {
-  const { user, organization, userId, orgUserId, roles } = useAuth();
+  const { user, organization, membership, userId, orgUserId, roles } = useAuth();
   useRealtime({
     enabled: organization?.id != null,
     channels: ["schedule"],
@@ -87,8 +92,18 @@ function MyDayPage() {
   const [workOrderOpen, setWorkOrderOpen] = React.useState(false);
   const tech = useTechnicianHome();
 
+  const selfMemberQ = useMember(orgUserId);
+  const selfMember = selfMemberQ.data ?? membership;
+  const isGrounded = selfMember?.grounded === true;
+  const groundedIncompleteFlight =
+    isGrounded && isIncompleteFlightGroundedReason(selfMember?.groundedReason);
+  const groundedUnpaidInvoices =
+    isGrounded && isUnpaidInvoicesGroundedReason(selfMember?.groundedReason);
+
   const now = new Date();
-  const startISO = startOfDay(addDays(now, -1)).toISOString();
+  const startISO = startOfDay(
+    addDays(now, groundedIncompleteFlight ? -60 : -1)
+  ).toISOString();
   const endISO = endOfDay(addDays(now, HORIZON_DAYS)).toISOString();
 
   const reservationsQ = useUserReservations(userId, startISO, endISO);
@@ -138,6 +153,7 @@ function MyDayPage() {
   const upcoming = reservations
     .filter((r) => isVisibleOnDashboard(r, now))
     .sort((a, b) => a.start.localeCompare(b.start));
+  const pendingCloseOutFlight = findPendingCloseOutFlight(reservations, now, orgUserId);
   const next = upcoming[0] as Reservation | undefined;
   const nextResource = next?.resource ? resourceLabel(next.resource).name : undefined;
 
@@ -420,6 +436,56 @@ function MyDayPage() {
         title={`Good ${daypart()}, ${firstName(user?.name)}`}
         subtitle={`${roleSummary(roles)} · ${organization.name} · ${format(now, "EEEE, MMM d")}`}
       />
+
+      {isGrounded && (
+        <div
+          role="status"
+          data-testid="me-grounded-banner"
+          className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3 text-sm"
+        >
+          <div className="flex min-w-0 items-start gap-2.5">
+            <span
+              aria-hidden="true"
+              className="mt-1.5 size-2 shrink-0 rounded-full bg-amber-500"
+            />
+            <div className="min-w-0">
+              <p className="font-medium text-foreground">
+                {groundedIncompleteFlight
+                  ? "Finish close-out to book again"
+                  : groundedUnpaidInvoices
+                    ? "Booking paused for unpaid invoices"
+                    : "Booking paused"}
+              </p>
+              <p className="text-muted-foreground">
+                {groundedIncompleteFlight
+                  ? "You have an incomplete flight awaiting close-out. Once completed, you can book again automatically."
+                  : groundedUnpaidInvoices
+                    ? "Pay your open balance to lift the hold automatically."
+                    : selfMember?.groundedReason?.trim() ||
+                      "Contact your organization for details."}
+              </p>
+            </div>
+          </div>
+          {groundedIncompleteFlight ? (
+            pendingCloseOutFlight ? (
+              <Button
+                size="sm"
+                onClick={() => openDetail(pendingCloseOutFlight)}
+              >
+                Finish close-out
+              </Button>
+            ) : (
+              <Button size="sm" variant="outline" asChild>
+                <Link to="/me/schedule">View schedule</Link>
+              </Button>
+            )
+          ) : groundedUnpaidInvoices ? (
+            <Button size="sm" variant="outline" asChild>
+              <Link to="/me/invoices">View invoices</Link>
+            </Button>
+          ) : null}
+        </div>
+      )}
 
       <StatGrid>
         {tech.techOnly ? (

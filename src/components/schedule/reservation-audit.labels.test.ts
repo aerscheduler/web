@@ -29,6 +29,7 @@ const SERVER_RESERVATION_ACTIONS = [
   "reservation.splitChanged",
   "reservation.personnelChanged",
   "reservation.closeOutReopened",
+  "reservation.adminCompleted",
 ] as const;
 
 describe("reservation timeline labels", () => {

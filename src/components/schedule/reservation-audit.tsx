@@ -1,6 +1,7 @@
 import { formatDistanceToNowStrict } from "date-fns";
 import type { AuditEvent, Reservation } from "@/types/api";
 import { useReservationAudit } from "@/features/queries";
+import { adminCompletedByName } from "./close-out";
 import { Separator } from "@/components/ui/separator";
 import { useTimeZone } from "@/lib/use-timezone";
 import { cn } from "@/lib/utils";
@@ -101,6 +102,15 @@ export function auditEvents(r: Reservation): TimelineEntry[] {
       events.push({ at: inv.voidedAt, label: "Invoice voided", tone: "destructive", who });
   }
 
+  if (r.adminCompletedAt) {
+    events.push({
+      at: r.adminCompletedAt,
+      label: "Completed (no charge)",
+      who: adminCompletedByName(r),
+      detail: r.adminCompletedNote?.trim() || null,
+    });
+  }
+
   if (r.cancelledAt) {
     events.push({
       at: r.cancelledAt,
@@ -158,6 +168,7 @@ const AUDITABLE_LABELS = new Set([
   "Cancelled",
   "Signed off",
   "Closed out",
+  "Completed (no charge)",
 ]);
 
 /**
@@ -191,6 +202,7 @@ export const ACTION_LABEL: Record<string, string> = {
   "reservation.splitChanged": "Cost split changed",
   "reservation.personnelChanged": "Crew changed",
   "reservation.closeOutReopened": "Close-out reopened",
+  "reservation.adminCompleted": "Completed (no charge)",
 };
 
 /** "from the app" / ", from the console"only worth saying when we actually know. */

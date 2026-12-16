@@ -18,6 +18,29 @@ import { formatMajor } from "@/lib/billing-currency";
 
 export const EMPTY_CELL = "–";
 
+export type ReportBillingStatusVariant =
+  | "success"
+  | "warning"
+  | "danger"
+  | "secondary"
+  | "outline";
+
+const REPORT_BILLING_STATUS_VARIANT: Record<string, ReportBillingStatusVariant> = {
+  Paid: "success",
+  Unpaid: "warning",
+  "Not Invoiced": "danger",
+  "Awaiting Sign-Off": "warning",
+  "Voided / Canceled": "outline",
+  "Zero-Charge / Incomplete": "warning",
+  "No Charge": "secondary",
+  "Not Closed Out": "outline",
+};
+
+/** Resolve the semantic Badge variant for a report `billingStatus` cell value. */
+export function billingStatusBadgeVariant(status: string): ReportBillingStatusVariant {
+  return REPORT_BILLING_STATUS_VARIANT[status.trim()] ?? "outline";
+}
+
 export function formatReportValue(value: unknown, type: ReportColumnType): string {
   if (value == null || value === "") return EMPTY_CELL;
 

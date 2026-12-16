@@ -198,6 +198,189 @@ export function loggedNoTime(r: Reservation): boolean {
 }
 
 /**
+ * Whether this booking carries zero billable time.
+ *
+ * Mirrors the server rule:
+ * - `type === "other"` (non-billable block)
+ * - metered booking ramped in with equal in/out readings and no billable briefing (`loggedNoTime`)
+ * - briefing-only ground/room booking with no instruction or `briefing <= 0`
+ */
+export function hasZeroBillableTime(r: Reservation): boolean {
+  if ((r.type as string) === "other") return true;
+  if (loggedNoTime(r)) return true;
+  if (usesBriefingNotMeters(r)) {
+    return !hasInstruction(r) || (r.review?.briefing ?? 0) <= 0;
+  }
+  return false;
+}
+
+/** Distinct people rostered on the booking (pilots + guests). */
+export function crewOnBookingCount(r: Reservation): number {
+  return reviewerCount(r) + (r.personnel?.guests?.length ?? 0);
+}
+
+/** Whether every rostered person on this booking is waived (so zero payers are expected). */
+export function isAllPayersWaived(r: Reservation): boolean {
+  if (crewOnBookingCount(r) === 0) return false;
+  if (r.coverage?.expected === 0) return true;
+
+  const payers = r.payers ?? [];
+  if (payers.length > 0 && payers.every((p) => p.waived === true)) {
+    const p = r.personnel;
+    const expectedIds = new Set<number>([
+      ...(p?.students ?? []).map((u) => u.id),
+      ...(p?.renters ?? []).map((u) => u.id),
+      ...((p?.students?.length ?? 0) === 0 && (p?.renters?.length ?? 0) === 0
+        ? (p?.instructors ?? []).map((u) => u.id)
+        : []),
+    ]);
+    const guestCount = p?.guests?.length ?? 0;
+    const waivedUserIds = new Set(
+      payers
+        .map((row) => row.orgUserId ?? row.orgUser?.id)
+        .filter((id): id is number => id != null)
+    );
+    const waivedGuestIds = new Set(
+      payers
+        .map((row) => row.guestId ?? row.guest?.id)
+        .filter((id): id is number => id != null)
+    );
+    const allUsersWaived =
+      expectedIds.size > 0 && [...expectedIds].every((id) => waivedUserIds.has(id));
+    const allGuestsWaived = guestCount > 0 && waivedGuestIds.size >= guestCount;
+    if (
+      (expectedIds.size === 0 || allUsersWaived) &&
+      (guestCount === 0 || allGuestsWaived) &&
+      (expectedIds.size > 0 || guestCount > 0)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Whether pricing overrides or payer waivers reduce the expected bill to zero. */
+export function isZeroPricedOrWaived(r: Reservation): boolean {
+  if (isAllPayersWaived(r)) return true;
+
+  // Gliders and balloons (`meterMode === "none"`) have no metered Hobbs/tach, so only
+  // explicitly all-waived bookings qualify as zero-priced here.
+  if (!usesBriefingNotMeters(r) && !readsMeters(r)) return false;
+
+  const ov = r.paymentOverrides;
+  if (ov != null) {
+    if (usesBriefingNotMeters(r)) {
+      if (ov.instructorRateOverride === 0 || ov.instructorPriceOverride === 0) return true;
+    } else {
+      // On a metered dual flight, instruction bills on flight time even when ground briefing is 0,
+      // so both the resource rate and the instruction rate/price must be overridden to zero.
+      const instructionZero =
+        !hasInstruction(r) ||
+        ov.instructorRateOverride === 0 ||
+        ov.instructorPriceOverride === 0;
+      if (ov.resourceRateOverride === 0 && instructionZero) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+/** Has staff administratively completed this reservation at zero balance? */
+export function isAdminCompleted(r: Reservation): boolean {
+  return r.adminCompletedAt != null;
+}
+
+/** Display name of the staff member who completed a zero-balance booking, if known. */
+export function adminCompletedByName(r: Reservation): string | null {
+  const u = r.adminCompletedBy?.user;
+  if (!u) return null;
+  if (u.name?.trim()) return u.name.trim();
+  const full = [u.firstName?.trim(), u.lastName?.trim()].filter(Boolean).join(" ");
+  return full || null;
+}
+
+/**
+ * Has this booking been signed off (by pilots, guest close-out, or admin zero-balance completion)?
+ */
+export function isSignedOff(r: Reservation): boolean {
+  if (r.adminCompletedAt != null) return true;
+  if (isGuestReservation(r)) {
+    return guestIsReviewed(r) || (reviewerCount(r) > 0 && reviewIsComplete(r));
+  }
+  const needed = reviewerCount(r);
+  if (needed === 0) return false;
+  return confirmationCount(r) >= needed;
+}
+
+/** Has this booking finished close-out (reviewed, admin-completed, or billed)? */
+export function isCompleted(r: Reservation): boolean {
+  if (r.adminCompletedAt != null) return true;
+  const step = closeOutStep(r);
+  return step === "reviewed" || step === "invoiced";
+}
+
+/**
+ * May this caller administratively complete a zero-balance reservation without pilot PINs?
+ *
+ * Staff only (owner/admin/dispatcher), not cancelled, not maintenance, not already billed,
+ * no standing prepaid package, not already admin-completed, and already ramped in.
+ * Already-signed-off bookings are only eligible when explicitly zero-priced or waived
+ * (e.g. $0 rate override or all payers waived).
+ */
+export function canCompleteZeroBalance(r: Reservation, roles: Role[]): boolean {
+  if (!isStaff(roles)) return false;
+  if (r.cancelledAt != null) return false;
+  if (r.type === "maintenance") return false;
+  if (hasLiveBill(r)) return false;
+  if (hasStandingPrepaid(r)) return false;
+  if (isAdminCompleted(r)) return false;
+  if (!isRampedIn(r)) return false;
+  if (isSignedOff(r)) return isZeroPricedOrWaived(r);
+  return hasZeroBillableTime(r) || isZeroPricedOrWaived(r);
+}
+
+/**
+ * Find the most recent incomplete flight awaiting close-out for a member's grounded banner CTA.
+ *
+ * Excludes cancelled, maintenance, and `other` reservations, requires `end <= now` when
+ * still ramped out (`rampIn`), and requires `hasStarted(r)` when awaiting pilot sign-off
+ * (`confirm`, including early ramp-ins before scheduled `start`). When `orgUserId` is
+ * provided, only matches flights where that member is seated as a student or renter
+ * (never flights where they are only the instructor).
+ */
+export function findPendingCloseOutFlight(
+  reservations: Reservation[],
+  now: Date = new Date(),
+  orgUserId?: number | null
+): Reservation | undefined {
+  const nowMs = now.getTime();
+  return [...reservations]
+    .filter((r) => {
+      if (r.cancelledAt != null) return false;
+      if (r.type === "maintenance" || (r.type as string) === "other") return false;
+      if (orgUserId != null) {
+        const isStudentOrRenter = [
+          ...(r.personnel?.students ?? []),
+          ...(r.personnel?.renters ?? []),
+        ].some((u) => u.id === orgUserId);
+        if (!isStudentOrRenter) return false;
+      }
+      const step = closeOutStep(r);
+      if (step === "rampIn") {
+        const endMs = Date.parse(r.end);
+        return Number.isFinite(endMs) && endMs <= nowMs;
+      }
+      if (step === "confirm") {
+        return hasStarted(r);
+      }
+      return false;
+    })
+    .sort((a, b) => Date.parse(b.end) - Date.parse(a.end))[0];
+}
+
+/**
  * Which meter does this booking's aircraft bill on?
  *
  * `PlaneCost.billByHobbsTime` / `SimulatorCost.billByHobbsTime`, defaulting to Hobbs, which
@@ -375,6 +558,7 @@ export function closeOutStep(r: Reservation): CloseOutStep {
   //signed off and the readings are locked, and the retry lives on the billing side, which
   //knows which payers are still owed one. Ledger stakes count the same way.
   if (hasLiveBill(r)) return "invoiced";
+  if (r.adminCompletedAt != null) return hasStandingPrepaid(r) ? "invoiced" : "reviewed";
   if (!isRampedOut(r)) return "rampOut";
   if (!isRampedIn(r)) return "rampIn";
   // Guest reservations don't collect pilot PINs, they're closed out by staff/instructor.
@@ -620,6 +804,7 @@ export function canOverrideReservationPayment(
 ): boolean {
   if (r.cancelledAt) return false;
   if (r.type === "maintenance") return false;
+  if (r.adminCompletedAt != null) return false;
   //LEDGER-ONLY SCHOOLS SET RATES TOO. `billingIsLive` requires Stripe, and this function's own
   //docstring above talks about a school that invoices on paper being able to fix a rate,
   //which this line made unreachable for exactly those schools.
@@ -680,6 +865,7 @@ export function canCorrectReviewTimes(
   grants: ReadonlySet<string> | null = null
 ): boolean {
   if (r.cancelledAt) return false;
+  if (isAdminCompleted(r)) return false;
   if (!isRampedIn(r)) return false;
   if (!hasCorrectableReadings(r)) return false;
   if (hasLiveBill(r)) return false;
@@ -696,9 +882,11 @@ export function canCorrectReviewTimes(
  * telling them is not. Mirrors `signOffErasureRefusal` on the server, field for field.
  *
  * A guest booking keeps its close-out in `completedByForGuest` rather than in confirmation
- * rows, so that counts as the staff member's signature on it.
+ * rows, so that counts as the staff member's signature on it. An administrative zero-balance
+ * completion (`adminCompletedAt`) also counts as a sign-off that must be reopened first.
  */
 export function erasesAnotherSignOff(r: Reservation, orgUserId: number | null): boolean {
+  if (isAdminCompleted(r)) return true;
   const confirmations = r.review?.reviewConfirmations ?? [];
   if (confirmations.some((c) => c.reviewedBy?.id !== orgUserId)) return true;
 
@@ -753,6 +941,7 @@ export function canReopenCloseOut(
   if (r.cancelledAt) return false;
   if (hasLiveBill(r)) return false;
   if (!canReopenInOrg(r, roles, orgUserId)) return false;
+  if (isAdminCompleted(r)) return true;
   if (isGuestReservation(r)) return guestIsReviewed(r);
   //ANY signature is enough to have something to take back, not a complete set.
   //
@@ -824,6 +1013,7 @@ export function canCreateReservationInvoice(
 ): boolean {
   if (r.cancelledAt) return false;
   if (r.type === "maintenance") return false;
+  if (r.adminCompletedAt != null) return false;
   //LEDGER MODE COUNTS AS BILLING. `billingIsLive` requires Stripe, and `payment.ts` supports
   //ledger-on / Stripe-off deliberately: the cheque-driven club is a target customer. At one
   //of those schools every failed close-out showed "the ledger charge will appear here" with

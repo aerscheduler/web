@@ -41,7 +41,13 @@ import { ListSearchBar, type FacetDef } from "@/components/list-filters";
 import { EmptyState, ErrorState, StatSkeleton, TableSkeleton } from "@/components/states";
 import { useConfirm } from "@/components/confirm-dialog";
 import { DateRangePicker, lastNDays } from "@/components/billing/date-range-picker";
-import { hasLiveBill } from "@/components/schedule/close-out";
+import {
+  closeOutStep,
+  hasLiveBill,
+  hasZeroBillableTime,
+  isAllPayersWaived,
+  isRampedIn,
+} from "@/components/schedule/close-out";
 import { CreateInvoiceDialog } from "@/components/billing/create-invoice-dialog";
 import { InvoiceDetailSheet } from "@/components/billing/invoice-detail-sheet";
 import { VoidInvoiceDialog } from "@/components/billing/void-invoice-dialog";
@@ -279,14 +285,26 @@ function unbilledColumns(
       meta: { sortKey: "title" },
       header: "Reservation",
       accessorFn: (r) => r.title,
-      cell: ({ row }) => (
-        <div className="min-w-0">
-          <div className="truncate text-sm font-medium">{row.original.title}</div>
-          <Badge variant="secondary" className="mt-0.5 capitalize">
-            {row.original.type}
-          </Badge>
-        </div>
-      ),
+      cell: ({ row }) => {
+        const step = closeOutStep(row.original);
+        const statusPill =
+          step === "confirm" || step === "confirmGuest"
+            ? { label: "Awaiting sign-off", variant: "warning" as const }
+            : step === "rampOut" || step === "rampIn"
+              ? { label: "Not closed out", variant: "outline" as const }
+              : { label: "Not invoiced", variant: "danger" as const };
+        return (
+          <div className="min-w-0">
+            <div className="truncate text-sm font-medium">{row.original.title}</div>
+            <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+              <Badge variant="secondary" className="capitalize">
+                {row.original.type}
+              </Badge>
+              <Badge variant={statusPill.variant}>{statusPill.label}</Badge>
+            </div>
+          </div>
+        );
+      },
     },
     {
       id: "aircraft",
@@ -502,11 +520,9 @@ function BillingPage() {
   const reservationsQ = useReservationsPage(
     startISO ?? "",
     endISO ?? "",
-    // Maintenance blocks are not a bill anybody is waiting to raise, so they must not
-    // sit in "unbilled" forever accusing the desk of forgetting them. The server has
-    // supported this filter all along; no client was passing it. It stops being a
-    // cosmetic problem the moment every shop visit is a maintenance booking.
-    { uninvoiced: true, endedBefore: nowISO, excludeType: ["maintenance"] },
+    // Maintenance and non-billable "other" blocks are not bills waiting to be raised,
+    // so they must not sit in "unbilled" forever accusing the desk of forgetting them.
+    { uninvoiced: true, endedBefore: nowISO, excludeType: ["maintenance", "other"] },
     unbilledPaging,
     { enabled: !!startISO && !!endISO && showUnbilled && !accountsPane }
   );
@@ -521,7 +537,15 @@ function BillingPage() {
   // `uninvoiced`, do not list flights that already have a live flight_charge.
   const { rows: unbilledRaw, total: unbilledTotalRaw } = pageRows(reservationsQ);
   const unbilled = useMemo(
-    () => unbilledRaw.filter((r) => !hasLiveBill(r)),
+    () =>
+      unbilledRaw.filter(
+        (r) =>
+          !hasLiveBill(r) &&
+          r.adminCompletedAt == null &&
+          (r.type as string) !== "other" &&
+          !isAllPayersWaived(r) &&
+          !(isRampedIn(r) && hasZeroBillableTime(r))
+      ),
     [unbilledRaw]
   );
   const unbilledTotal =

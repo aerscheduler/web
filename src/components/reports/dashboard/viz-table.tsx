@@ -11,6 +11,7 @@
  */
 
 import { formatReportValue, isNumericColumn } from "@/lib/report-format";
+import { ReportBillingStatusBadge } from "@/components/reports/shell/billing-status-badge";
 import type { ReportColumn } from "@/types/reports";
 import { cn } from "@/lib/utils";
 
@@ -71,7 +72,13 @@ export function VizTable({
                       isNumericColumn(c) && "text-right tabular-nums"
                     )}
                   >
-                    {formatReportValue(row[c.key], c.type)}
+                    {c.key === "billingStatus" &&
+                    typeof row[c.key] === "string" &&
+                    (row[c.key] as string).trim() !== "" ? (
+                      <ReportBillingStatusBadge status={row[c.key] as string} />
+                    ) : (
+                      formatReportValue(row[c.key], c.type)
+                    )}
                   </td>
                 ))}
               </tr>

@@ -150,6 +150,7 @@ function actionLabel(action: string): string {
     "reservation.splitChanged": "Cost split changed",
     "reservation.personnelChanged": "Crew changed",
     "reservation.closeOutReopened": "Close-out reopened",
+    "reservation.adminCompleted": "Completed (no charge)",
 
     //Invoices
     "invoice.refunded": "Refunded",

@@ -14,6 +14,7 @@ import { ArrowDown, ArrowUp, ChevronsUpDown } from "lucide-react";
 import { useSecondPress } from "@/lib/use-second-press";
 import { cn } from "@/lib/utils";
 import { EMPTY_CELL, formatReportValue, isNumericColumn, primaryMeasure } from "@/lib/report-format";
+import { ReportBillingStatusBadge } from "./billing-status-badge";
 import type { ReportColumn, ReportRow } from "@/types/reports";
 
 export function ReportTable({
@@ -148,9 +149,15 @@ export function ReportTable({
                         value === EMPTY_CELL && "text-muted-foreground"
                       )}
                     >
-                      <span className={cn("whitespace-nowrap", numeric && "font-medium")}>
-                        {value}
-                      </span>
+                      {column.key === "billingStatus" &&
+                      typeof row[column.key] === "string" &&
+                      (row[column.key] as string).trim() !== "" ? (
+                        <ReportBillingStatusBadge status={row[column.key] as string} />
+                      ) : (
+                        <span className={cn("whitespace-nowrap", numeric && "font-medium")}>
+                          {value}
+                        </span>
+                      )}
                       {/* Grouped rows say how many records they stand for, so a
                           one-flight aircraft doesn't read like a fifty-flight one.
                           On its own line, inline it wraps mid-phrase and reads as

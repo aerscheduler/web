@@ -296,6 +296,12 @@ export const DOCS_TOPICS = {
       "A count of unpaid invoices, not days late and not the amount owed. A member at or over this number cannot book an aircraft until they pay, and ground school, simulators and rooms are never blocked.",
     href: "billing/chase-unpaid-invoices",
   },
+  "zero-charge-closeout": {
+    title: "Complete (no charge)",
+    summary:
+      "Administratively close out a zero-time or zero-charge reservation without waiting for pilot PIN sign-offs. Only staff can use it, and no invoice or ledger charge is created.",
+    href: "billing/zero-charge-closeout",
+  },
   "cost-splitting": {
     title: "Cost splitting",
     summary:
@@ -382,6 +388,12 @@ export const DOCS_TOPICS = {
     summary:
       "Your four character PIN is your signature on the flight record, and it cannot be undone. Every pilot on the booking has to enter theirs before the invoice is raised.",
     href: "scheduling/sign-off-with-your-pin",
+  },
+  "incomplete-flight-grounding": {
+    title: "Grounding for incomplete flights",
+    summary:
+      "Automatically grounds students and renters who have a flight awaiting close-out or sign-off, and removes the restriction once completed. Instructors and manual groundings are never affected.",
+    href: "scheduling/auto-ground-incomplete-flights",
   },
   "instruction-time": {
     title: "Instruction time",

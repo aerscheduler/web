@@ -115,6 +115,7 @@ export function ReservationDetailSheet({
           <span className="flex shrink-0 items-center gap-2">
             <span className={cn("size-2.5 rounded-full", DOT_CLASS[r.type])} aria-hidden />
             <Badge variant="outline">{typeLabel(r.type)}</Badge>
+            {r.adminCompletedAt && <Badge variant="secondary">Completed (no charge)</Badge>}
           </span>
         ) : undefined
       }

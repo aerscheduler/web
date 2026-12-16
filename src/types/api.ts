@@ -340,6 +340,12 @@ export interface OrganizationPreferences {
    * how every school worked before the switch existed (2026-11-17).
    */
   requirePinToSignOff?: boolean;
+  /**
+   * When true, students and renters with an incomplete flight awaiting close-out or sign-off
+   * are automatically grounded until the flight is completed. Never affects instructors or
+   * manual groundings.
+   */
+  groundMembersForIncompleteFlights?: boolean;
 }
 
 /**
@@ -912,6 +918,20 @@ export interface Reservation {
    * ⇒ the guest reservation has been reviewed and its invoice generated.
    */
   completedByForGuest?: { id: number } | null;
+  /**
+   * Set when staff administratively completed a zero-balance reservation via
+   * `POST /reservations/:id/completeZeroBalance` without requiring pilot PIN sign-offs.
+   */
+  adminCompletedAt?: string | null;
+  adminCompletedNote?: string | null;
+  adminCompletedBy?: {
+    id: number;
+    user?: {
+      name?: string | null;
+      firstName?: string | null;
+      lastName?: string | null;
+    } | null;
+  } | null;
   /** Set when this reservation is one occurrence of a repeating booking. */
   series?: ReservationSeries | null;
 }

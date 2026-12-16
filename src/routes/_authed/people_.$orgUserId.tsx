@@ -20,6 +20,7 @@ import { useCustomerFiles, useMember, useOrgLedgerSettings, useOwnedAircraft } f
 import { CustomerFilesCard } from "@/components/people/detail/customer-files";
 import { PersonApprovedAircraft } from "@/components/people/detail/person-approved-aircraft";
 import { useAuth } from "@/lib/auth";
+import { staffGroundedReasonLabel } from "@/lib/grounding";
 import { canOpenWorkOrders, canSeeShop, isAdmin, personViewAccess, seesMemberContacts, type PersonViewAccess } from "@/lib/permissions";
 import { TaxExemptionCard } from "@/components/people/detail/tax-exemption-card";
 import { PersonPermissions } from "@/components/people/detail/person-permissions";
@@ -395,7 +396,13 @@ function PersonBody({
               {/* A student or renter is sent no reason for anybody else's grounding, so "none
                   recorded" would be untrue for them (lib/permissions seesMemberContacts). */}
               {(() => {
-                const reason = ou.groundedReason?.trim() || (isSelf || seesMemberContacts(roles) ? "No reason recorded." : null);
+                const rawReason = ou.groundedReason?.trim();
+                const displayReason = isSelf
+                  ? rawReason
+                  : staffGroundedReasonLabel(ou.groundedReason);
+                const reason =
+                  displayReason ||
+                  (isSelf || seesMemberContacts(roles) ? "No reason recorded." : null);
                 return reason ? (
                   <>
                     <span className="font-medium">Grounded:</span> {reason}

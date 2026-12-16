@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import { usePlanes, useMembers, useCurrencyTypes } from "@/features/queries";
 import { useAuth } from "@/lib/auth";
+import { staffGroundedReasonLabel } from "@/lib/grounding";
 import { canAccess, guardRoute } from "@/lib/permissions";
 import { rolesOf, resourceLabel } from "@/types/api";
 import type { Resource, OrganizationUser } from "@/types/api";
@@ -256,19 +257,14 @@ function NoGoList({ aircraft, members }: { aircraft: Resource[]; members: Organi
 }
 
 /**
- * System reasons written in the grounded member's own voice, said here in the third person:
- * the money sweep writes "You have unpaid invoices." (server `UNPAID_INVOICES_GROUNDED_REASON`),
- * which beside somebody else's name reads as addressed to the admin.
+ * The reason on file, with known second-person system reasons mapped to
+ * third-person staff copy (see `lib/grounding.ts`).
  */
-const REASON_FOR_STAFF: Record<string, string> = {
-  "You have unpaid invoices.": "Unpaid invoices",
-};
-
-/** The reason on file, or a quiet note that none was written. Same words as the person page. */
 function ReasonText({ reason }: { reason: string | null | undefined }) {
-  const text = reason?.trim();
-  return text ? (
-    <span title={text}>{REASON_FOR_STAFF[text] ?? text}</span>
+  const raw = reason?.trim();
+  const display = staffGroundedReasonLabel(reason);
+  return display ? (
+    <span title={raw ?? display}>{display}</span>
   ) : (
     <span className="text-muted-foreground">No reason recorded</span>
   );

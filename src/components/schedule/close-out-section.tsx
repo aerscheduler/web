@@ -22,6 +22,7 @@ import { useAuth } from "@/lib/auth";
 import { ApiError } from "@/lib/api";
 import {
   useBilling,
+  useCompleteZeroBalance,
   useCreateReservationInvoice,
   useOrgLedgerSettings,
   useReopenCloseOut,
@@ -38,6 +39,8 @@ import { Separator } from "@/components/ui/separator";
 import { DocsHint } from "@/components/docs-hint";
 import { formatMoney } from "@/lib/utils";
 import {
+  adminCompletedByName,
+  canCompleteZeroBalance,
   canCorrectReviewTimes,
   loggedNoTime,
   canCreateReservationInvoice,
@@ -50,7 +53,9 @@ import {
   guestCloseOutLabel,
   hasLiveInvoice,
   hasStandingPrepaid,
+  isAdminCompleted,
   isGuestReservation,
+  isSignedOff,
   liveLedgerStakes,
   closeOutStep,
   prepaidIsCollected,
@@ -65,6 +70,7 @@ import {
   reviewerCount,
 } from "./close-out";
 import { LogSquawkModal } from "@/components/maintenance/log-squawk-modal";
+import { CompleteZeroBalanceDialog } from "./complete-zero-balance-dialog";
 import { ReopenCloseOutDialog } from "./reopen-close-out-dialog";
 import { CloseOutCard } from "./close-out-card";
 import { CloseOutRail } from "./close-out-rail";
@@ -144,6 +150,7 @@ export function CloseOutSection({
   const [overrideOpen, setOverrideOpen] = React.useState(false);
   const [squawkOpen, setSquawkOpen] = React.useState(false);
   const [reopenOpen, setReopenOpen] = React.useState(false);
+  const [zeroCompleteOpen, setZeroCompleteOpen] = React.useState(false);
 
   const invoiceQ = useReservationInvoice(r.id, {
     enabled:
@@ -180,6 +187,14 @@ export function CloseOutSection({
   const canOverride = canOverrideReservationPayment(r, roles, organization?.preferences, billing, orgUserId);
   const canCorrect = canCorrectReviewTimes(r, roles, orgUserId, grants);
   const noTime = loggedNoTime(r);
+  const adminCompleted = isAdminCompleted(r);
+  const completedByName = adminCompletedByName(r);
+  const canZeroComplete = canCompleteZeroBalance(r, roles);
+  const showZeroCompleteAction =
+    canZeroComplete &&
+    (step === "confirm" ||
+      step === "confirmGuest" ||
+      (step === "reviewed" && isSignedOff(r)));
   const canInvoice = canCreateReservationInvoice(r, roles, billing);
   const canReopen = canReopenCloseOut(r, roles, orgUserId);
   // Somebody who could have adjusted this booking, on a booking the BILL has now closed.
@@ -213,6 +228,7 @@ export function CloseOutSection({
 
   const createInvoice = useCreateReservationInvoice(r.id);
   const reopen = useReopenCloseOut(r.id);
+  const completeZeroBalance = useCompleteZeroBalance(r.id);
 
   /**
    * A WAY BACK, which this flow has never had.
@@ -265,6 +281,18 @@ export function CloseOutSection({
       //The server's refusal names the specific way out (void the invoice, or reverse the
       //ledger charge), so it is shown verbatim rather than flattened to a generic failure.
       toast.error(e instanceof ApiError ? e.message : "Couldn't reopen this close-out");
+    }
+  }
+
+  async function submitCompleteZeroBalance(note: string | null) {
+    try {
+      await completeZeroBalance.mutateAsync({ note });
+      setZeroCompleteOpen(false);
+      toast.success("Completed (no charge).");
+    } catch (e) {
+      toast.error(
+        e instanceof ApiError ? e.message : "Couldn't complete this zero-balance reservation"
+      );
     }
   }
 
@@ -388,11 +416,50 @@ export function CloseOutSection({
         onClick: () => setConfirmOpen(true),
       };
     }
+    if (step === "confirm" && canZeroComplete) {
+      return {
+        label: "Complete (no charge)",
+        icon: completeZeroBalance.isPending ? (
+          <Loader2 className="size-4 animate-spin" />
+        ) : (
+          <CircleCheck className="size-4" />
+        ),
+        onClick: () => setZeroCompleteOpen(true),
+        disabled: completeZeroBalance.isPending,
+      };
+    }
     if (step === "confirmGuest" && canConfirmGuest) {
       return {
         label: guestCloseOutLabel(r),
         icon: <Receipt className="size-4" />,
         onClick: () => setGuestConfirmOpen(true),
+      };
+    }
+    if (step === "confirmGuest" && canZeroComplete) {
+      return {
+        label: "Complete (no charge)",
+        icon: completeZeroBalance.isPending ? (
+          <Loader2 className="size-4 animate-spin" />
+        ) : (
+          <CircleCheck className="size-4" />
+        ),
+        onClick: () => setZeroCompleteOpen(true),
+        disabled: completeZeroBalance.isPending,
+      };
+    }
+    if (step === "reviewed" && adminCompleted) {
+      return null;
+    }
+    if (step === "reviewed" && showZeroCompleteAction) {
+      return {
+        label: "Complete (no charge)",
+        icon: completeZeroBalance.isPending ? (
+          <Loader2 className="size-4 animate-spin" />
+        ) : (
+          <CircleCheck className="size-4" />
+        ),
+        onClick: () => setZeroCompleteOpen(true),
+        disabled: completeZeroBalance.isPending,
       };
     }
     if (step === "reviewed" && noTime && !expectsLedger) {
@@ -439,6 +506,11 @@ export function CloseOutSection({
           ? `Flown. Close out this guest flight for ${guestName}. The package invoice is already on file.`
           : `Flown. This guest flight needs to be closed out and billed to ${guestName}.`;
       case "reviewed":
+        if (adminCompleted) {
+          return completedByName
+            ? `Completed (no charge) by ${completedByName}.`
+            : "Completed (no charge).";
+        }
         if (r.type === "maintenance") return "Maintenance complete. This booking isn't billed.";
         if (noTime && !expectsLedger) {
           return canCorrect
@@ -486,7 +558,11 @@ export function CloseOutSection({
             <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
               {heading}
             </h3>
-            {step === "invoiced" && <MoneyBadge r={r} invoice={invoice} />}
+            {step === "invoiced" ? (
+              <MoneyBadge r={r} invoice={invoice} />
+            ) : adminCompleted ? (
+              <Badge variant="secondary">Completed (no charge)</Badge>
+            ) : null}
           </div>
 
           <CloseOutRail step={step} noMeters={noMeters} kind={railKind} />
@@ -496,6 +572,11 @@ export function CloseOutSection({
             className="space-y-2"
           >
             <p className="text-sm text-muted-foreground">{panelStatus}</p>
+            {adminCompleted && r.adminCompletedNote?.trim() && (
+              <p className="text-xs text-muted-foreground">
+                Note: {r.adminCompletedNote.trim()}
+              </p>
+            )}
             <PackagePaymentCallout r={r} />
             {/* The one status worth a second line: you have signed, and the flight is
                 waiting on somebody else, so there is nothing for you to do but wait. */}
@@ -504,6 +585,31 @@ export function CloseOutSection({
                 <CircleCheck className="mt-0.5 size-4 shrink-0 text-success" />
                 <span>You&rsquo;ve signed off. Waiting on the other pilot to sign off.</span>
               </p>
+            )}
+            {showZeroCompleteAction && (
+              <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                {(step === "confirm" && canConfirm) ||
+                (step === "confirmGuest" && canConfirmGuest) ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setZeroCompleteOpen(true)}
+                    disabled={completeZeroBalance.isPending}
+                  >
+                    {completeZeroBalance.isPending ? (
+                      <Loader2 className="size-4 animate-spin" />
+                    ) : (
+                      <CircleCheck className="size-4" />
+                    )}
+                    Complete (no charge)
+                  </Button>
+                ) : (
+                  <span className="text-xs text-muted-foreground">
+                    Zero balance: staff can complete with no charge.
+                  </span>
+                )}
+                <DocsHint topic="zero-charge-closeout" />
+              </div>
             )}
           </div>
 
@@ -562,6 +668,12 @@ export function CloseOutSection({
           onOpenChange={setGuestConfirmOpen}
           reservation={r}
         />
+        <CompleteZeroBalanceDialog
+          open={zeroCompleteOpen}
+          onOpenChange={setZeroCompleteOpen}
+          onConfirm={(note) => void submitCompleteZeroBalance(note)}
+          isBusy={completeZeroBalance.isPending}
+        />
       </>
     );
   }
@@ -578,7 +690,11 @@ export function CloseOutSection({
               voided long after the flight is over. Everything before billing is the rail's
               to say, and saying it twice in different words was half of what made this
               section noisy. */}
-          {step === "invoiced" && <MoneyBadge r={r} invoice={invoice} />}
+          {step === "invoiced" ? (
+            <MoneyBadge r={r} invoice={invoice} />
+          ) : adminCompleted ? (
+            <Badge variant="secondary">Completed (no charge)</Badge>
+          ) : null}
         </div>
 
         <CloseOutRail step={step} noMeters={noMeters} kind={railKind} />
@@ -657,6 +773,25 @@ export function CloseOutSection({
                 Waiting for the assigned pilot(s) to sign off.
               </p>
             )}
+            {canZeroComplete && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  variant={canConfirm ? "outline" : "default"}
+                  size="sm"
+                  className="w-full sm:w-auto"
+                  onClick={() => setZeroCompleteOpen(true)}
+                  disabled={completeZeroBalance.isPending}
+                >
+                  {completeZeroBalance.isPending ? (
+                    <Loader2 className="size-4 animate-spin" />
+                  ) : (
+                    <CircleCheck className="size-4" />
+                  )}
+                  Complete (no charge)
+                </Button>
+                <DocsHint topic="zero-charge-closeout" />
+              </div>
+            )}
             {reopenAction}
           </div>
         )}
@@ -678,6 +813,25 @@ export function CloseOutSection({
               <p className="text-sm text-muted-foreground">
                 An admin or the assigned instructor can close this out.
               </p>
+            )}
+            {canZeroComplete && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  variant={canConfirmGuest ? "outline" : "default"}
+                  size="sm"
+                  className="w-full sm:w-auto"
+                  onClick={() => setZeroCompleteOpen(true)}
+                  disabled={completeZeroBalance.isPending}
+                >
+                  {completeZeroBalance.isPending ? (
+                    <Loader2 className="size-4 animate-spin" />
+                  ) : (
+                    <CircleCheck className="size-4" />
+                  )}
+                  Complete (no charge)
+                </Button>
+                <DocsHint topic="zero-charge-closeout" />
+              </div>
             )}
           </div>
         )}
@@ -815,7 +969,35 @@ export function CloseOutSection({
           </CloseOutCard>
         )}
 
-        {step === "reviewed" && (
+        {step === "reviewed" && adminCompleted && (
+          <div className="space-y-3">
+            <div
+              data-testid="admin-completed-status"
+              className="flex items-start gap-2 rounded-lg border border-border bg-muted/40 p-3 text-sm"
+            >
+              <CircleCheck className="mt-0.5 size-4 shrink-0 text-success" />
+              <div className="min-w-0 space-y-0.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-medium text-foreground">Completed (no charge)</span>
+                  <DocsHint topic="zero-charge-closeout" />
+                </div>
+                <p className="text-muted-foreground">
+                  {completedByName
+                    ? `Closed out administratively by ${completedByName}. No invoice or ledger charge was created.`
+                    : "Closed out administratively. No invoice or ledger charge was created."}
+                </p>
+                {r.adminCompletedNote?.trim() && (
+                  <p className="text-xs text-muted-foreground">
+                    Note: {r.adminCompletedNote.trim()}
+                  </p>
+                )}
+              </div>
+            </div>
+            {reopenAction}
+          </div>
+        )}
+
+        {step === "reviewed" && !adminCompleted && (
           <div className="space-y-3">
             <div className="flex items-start gap-2 text-sm text-muted-foreground">
               <CircleCheck className="mt-0.5 size-4 shrink-0 text-success" />
@@ -886,6 +1068,25 @@ export function CloseOutSection({
                 </Button>
               </div>
             )}
+            {showZeroCompleteAction && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  variant={canInvoice && (!noTime || expectsLedger) ? "outline" : "default"}
+                  size="sm"
+                  className="w-full sm:w-auto"
+                  onClick={() => setZeroCompleteOpen(true)}
+                  disabled={completeZeroBalance.isPending}
+                >
+                  {completeZeroBalance.isPending ? (
+                    <Loader2 className="size-4 animate-spin" />
+                  ) : (
+                    <CircleCheck className="size-4" />
+                  )}
+                  Complete (no charge)
+                </Button>
+                <DocsHint topic="zero-charge-closeout" />
+              </div>
+            )}
             {reopenAction}
           </div>
         )}
@@ -939,7 +1140,14 @@ export function CloseOutSection({
         onConfirm={(reason) => void reopenCloseOut(reason)}
         signOffCount={done}
         isGuest={isGuestReservation(r)}
+        isAdminCompleted={adminCompleted}
         isBusy={reopen.isPending}
+      />
+      <CompleteZeroBalanceDialog
+        open={zeroCompleteOpen}
+        onOpenChange={setZeroCompleteOpen}
+        onConfirm={(note) => void submitCompleteZeroBalance(note)}
+        isBusy={completeZeroBalance.isPending}
       />
       <OverridePaymentModal
         open={overrideOpen}

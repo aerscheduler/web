@@ -110,6 +110,9 @@ function BookingPreferencesCard({ organization }: { organization: Organization }
   );
   //Missing reads as ON: every school signed off with a PIN before this switch existed.
   const [requirePin, setRequirePin] = useState(prefs?.requirePinToSignOff !== false);
+  const [groundIncompleteFlights, setGroundIncompleteFlights] = useState(
+    prefs?.groundMembersForIncompleteFlights ?? false
+  );
   const [slotOffers, setSlotOffers] = useState(slotOfferSettings?.enabled !== false);
   const [requirePaymentMethod, setRequirePaymentMethod] = useState(
     bookingPolicy?.requirePaymentMethod ?? false
@@ -217,9 +220,11 @@ function BookingPreferencesCard({ organization }: { organization: Organization }
   const zoneBlocked = zoneReadiness.data?.ready === false;
 
   useEffect(() => {
+    if (pending !== null) return;
     setOverridePrices(prefs?.instructorsCanOverrideReservationPrices ?? false);
     setApprovedOnly(prefs?.personnelCanOnlyUseApprovedResources ?? false);
     setRequirePin(prefs?.requirePinToSignOff !== false);
+    setGroundIncompleteFlights(prefs?.groundMembersForIncompleteFlights ?? false);
     setSlotOffers(slotOfferSettings?.enabled !== false);
     setRequirePaymentMethod(bookingPolicy?.requirePaymentMethod ?? false);
     setMultiDay(bookingPolicy?.multiDayEnabled ?? false);
@@ -272,6 +277,7 @@ function BookingPreferencesCard({ organization }: { organization: Organization }
     prefs?.instructorsCanOverrideReservationPrices,
     prefs?.personnelCanOnlyUseApprovedResources,
     prefs?.requirePinToSignOff,
+    prefs?.groundMembersForIncompleteFlights,
     slotOfferSettings?.enabled,
     slotOfferSettings?.quietHoursStartMinute,
     slotOfferSettings?.quietHoursEndMinute,
@@ -308,7 +314,9 @@ function BookingPreferencesCard({ organization }: { organization: Organization }
         ? overridePrices
         : field === "requirePinToSignOff"
           ? requirePin
-          : approvedOnly;
+          : field === "groundMembersForIncompleteFlights"
+            ? groundIncompleteFlights
+            : approvedOnly;
     apply(value);
     setPending(field);
     update.mutate(
@@ -586,6 +594,17 @@ function saveSlotOfferPolicy(patch: SlotOfferPolicyPatch, revert: () => void) {
           disabled={pending !== null}
           saving={pending === "requirePinToSignOff"}
           onCheckedChange={(v) => savePref("requirePinToSignOff", v, setRequirePin)}
+        />
+        <PreferenceToggle
+          label="Ground students and renters for incomplete flights"
+          docs="incomplete-flight-grounding"
+          description="Automatically ground students and renters who have a flight awaiting close-out or sign-off, and remove the restriction once completed. Never affects instructors or manual groundings."
+          checked={groundIncompleteFlights}
+          disabled={pending !== null}
+          saving={pending === "groundMembersForIncompleteFlights"}
+          onCheckedChange={(v) =>
+            savePref("groundMembersForIncompleteFlights", v, setGroundIncompleteFlights)
+          }
         />
         <PreferenceToggle
           label="Offer open slots after a cancel"
@@ -1633,4 +1652,5 @@ function flyingDayKeyFromPolicy(
 type PrefField =
   | "instructorsCanOverrideReservationPrices"
   | "personnelCanOnlyUseApprovedResources"
-  | "requirePinToSignOff";
+  | "requirePinToSignOff"
+  | "groundMembersForIncompleteFlights";

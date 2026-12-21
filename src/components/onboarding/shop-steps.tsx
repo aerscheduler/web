@@ -349,6 +349,14 @@ export function CustomerAircraftStep({
       title="The aircraft in your hangar right now"
       sub="A customer's aircraft and who owns it. It gets its own inspections and history, it is never bookable to fly, and it does not count toward what you pay."
     >
+      <div className="rounded-lg border bg-muted/30 p-3 text-sm">
+        <a href="/demo?to=sample-invoice" target="_blank" rel="noopener" className="font-medium text-primary underline underline-offset-2">
+          Try a sample customer
+        </a>
+        <p className="mt-1 text-xs text-muted-foreground">
+          Preview a priced work order in a new tab. Nothing gets added to your shop or emailed.
+        </p>
+      </div>
       <Field id="shop-tail" label="Tail number" error={showErrors ? tailErr : ""}>
         <TailNumberField
           id="shop-tail"
@@ -408,7 +416,7 @@ export function CustomerAircraftStep({
           <Input id="shop-owner-name" value={ownerName} onChange={(e) => setOwnerName(e.target.value)} placeholder="Dana Whitfield" aria-invalid={showErrors && !!ownerNameErr} />
         </Field>
         <div className="grid grid-cols-2 gap-3">
-          <Field id="shop-owner-email" label="Email" error={showErrors ? ownerEmailErr : ""}>
+          <Field id="shop-owner-email" label="Email (optional)" error={showErrors ? ownerEmailErr : ""}>
             <Input id="shop-owner-email" type="email" value={ownerEmail} onChange={(e) => setOwnerEmail(e.target.value)} placeholder="dana@example.com" aria-invalid={showErrors && !!ownerEmailErr} />
           </Field>
           <Field id="shop-owner-phone" label="Phone">
@@ -416,8 +424,8 @@ export function CustomerAircraftStep({
           </Field>
         </div>
         <p className="text-xs leading-relaxed text-muted-foreground">
-          The email is where they hear the aircraft has arrived and is ready, approve the work you
-          find, and get the invoice. Adding them here sends nothing on its own.
+          You can preview an invoice without an email. Add it here or on the preview to send
+          invoices, approval requests and updates. Saving the address sends nothing.
         </p>
         {conflict ? (
           <div className="space-y-2 rounded-lg bg-muted/60 p-3 text-sm" role="alert">
@@ -441,16 +449,6 @@ export function CustomerAircraftStep({
         busy={busy}
         onSkip={added ? () => onCreated(added) : onSkip}
       />
-      {/* For somebody with nothing in the hangar today: the demo's sample shop, never sample
-          data in their own. A new tab, because a demo session lives in its tab and leaves the
-          shop they just made signed in here. */}
-      <p className="text-xs text-muted-foreground">
-        Nothing in the hangar today?{" "}
-        <a href="/demo?to=work-orders" target="_blank" rel="noopener" className="font-medium text-foreground underline-offset-2 hover:underline">
-          Look around a sample shop
-        </a>{" "}
-        in a new tab first.
-      </p>
     </Step>
   );
 }

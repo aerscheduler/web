@@ -125,7 +125,7 @@ test("completing a customer's unbilled job asks first; completed without an invo
   await page.getByRole("option", { name: /^Completed/ }).click();
   const ask = page.getByRole("alertdialog");
   await expect(ask.getByText(`${job.label} isn't invoiced yet`)).toBeVisible();
-  await expect(ask.getByRole("button", { name: "Raise the invoice" })).toBeVisible();
+  await expect(ask.getByRole("button", { name: "Preview invoice" })).toBeVisible();
 
   const saved = page.waitForResponse((r) => r.url().includes(`/work-orders/${job.id}`) && r.request().method() === "PATCH");
   await ask.getByRole("button", { name: "Complete without an invoice" }).click();

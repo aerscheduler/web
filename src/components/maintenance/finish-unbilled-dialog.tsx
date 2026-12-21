@@ -1,6 +1,5 @@
-import { Link } from "@tanstack/react-router";
 import type { WorkOrder } from "@/types/api";
-import { useBilling, useWorkOrderInvoicePreview } from "@/features/queries";
+import { useWorkOrderInvoicePreview } from "@/features/queries";
 import { ApiError } from "@/lib/api";
 import { formatMoney } from "@/lib/utils";
 import { ExplainedButton } from "@/components/explained-button";
@@ -48,9 +47,7 @@ export function FinishUnbilledDialog({
   /** Complete it now: `noInvoice` when the admin chose not to bill it. */
   onComplete: (noInvoice: boolean) => void;
 }) {
-  const billingQ = useBilling({ enabled: open && admin });
   const previewQ = useWorkOrderInvoicePreview(open && admin && w.billTo ? w.id : null);
-  const stripeOn = Boolean(billingQ.data?.stripeEnabled);
   const block = previewQ.error instanceof ApiError && previewQ.error.status >= 400 && previewQ.error.status < 500 ? previewQ.error : null;
   const charges = formatMoney(w.chargesCents ?? 0);
   const who = w.billTo?.name ?? null;
@@ -66,24 +63,9 @@ export function FinishUnbilledDialog({
           </>
         ),
       }
-    : !billingQ.isLoading && !stripeOn
-      ? {
-          text: "Billing is not connected. Connect it in Settings, Billing.",
-          node: (
-            <>
-              <p className="font-medium">Billing is not connected</p>
-              <p>
-                <Link to="/settings" search={{ tab: "billing" } as never} className="font-medium text-foreground underline underline-offset-2 hover:no-underline">
-                  Connect billing
-                </Link>{" "}
-                to send invoices.
-              </p>
-            </>
-          ),
-        }
-      : block
-        ? explainRaise(block, true)
-        : null;
+    : block
+      ? explainRaise(block, true)
+      : null;
 
   return (
     <AlertDialog open={open} onOpenChange={(o) => !o && onCancel()}>
@@ -93,7 +75,7 @@ export function FinishUnbilledDialog({
           <AlertDialogDescription>
             {who ? `${charges} of work for ${who} has not been billed.` : `${charges} of work on it has not been billed, and nobody is chosen to pay.`}{" "}
             {admin
-              ? "Raise the invoice now and the job completes when it is sent, or complete it without one if it is not being billed."
+              ? "Preview the invoice now and the job completes when it is sent, or complete it without one if it is not being billed."
               : "An admin raises the invoice. Complete it anyway and it shows as Not invoiced on the Finished list until they do."}
           </AlertDialogDescription>
         </AlertDialogHeader>
@@ -109,11 +91,11 @@ export function FinishUnbilledDialog({
               </Button>
               <ExplainedButton
                 onClick={onRaise}
-                disabled={!!raiseExplain || billingQ.isLoading || previewQ.isLoading}
+                disabled={!!raiseExplain || previewQ.isLoading}
                 explain={raiseExplain?.node}
                 summary={raiseExplain?.text}
               >
-                Raise the invoice
+                Preview invoice
               </ExplainedButton>
             </>
           ) : (

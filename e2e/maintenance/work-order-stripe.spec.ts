@@ -172,8 +172,8 @@ test("the desk raises a job's bill in Stripe, the card pays it, and the job says
   // Raised from the job page, due on a day picked on the calendar.
   await page.goto(`/maintenance/work-orders/${w.id}`);
   await settled(page, '[data-doc-shot="work-order-work"]');
-  await page.getByRole("button", { name: "Raise invoice" }).click();
-  const dlg = page.getByRole("dialog").filter({ hasText: `Invoice ${OWNER_NAME}` });
+  await page.getByRole("button", { name: "Preview invoice" }).click();
+  const dlg = page.getByRole("dialog").filter({ hasText: `Invoice preview for ${OWNER_NAME}` });
   await expect(dlg.getByRole("button", { name: /Raise .* invoice/ })).toBeEnabled({ timeout: 15_000 });
   await dlg.getByRole("combobox", { name: "Due" }).click();
   await page.getByRole("option", { name: "On a date…" }).click();

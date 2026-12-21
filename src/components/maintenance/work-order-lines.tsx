@@ -2,18 +2,20 @@ import * as React from "react";
 import { addDays, differenceInCalendarDays, format, parseISO } from "date-fns";
 import { toast } from "sonner";
 import { Link } from "@tanstack/react-router";
-import { useRaiseWorkOrderInvoice, useResourceOwners, useWorkOrderInvoicePreview } from "@/features/queries";
+import { useBilling, useUpdateResourceOwner, useRaiseWorkOrderInvoice, useResourceOwners, useWorkOrderInvoicePreview } from "@/features/queries";
 import type { WorkOrder, WorkOrderLine } from "@/types/api";
 import { ApiError } from "@/lib/api";
 import { formatMoney } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
-import { isAdmin } from "@/lib/permissions";
+import { canManageBillingSettings, isAdmin } from "@/lib/permissions";
 import { useTimeZone } from "@/lib/use-timezone";
 import { dateKeyInZone } from "@/lib/timezone";
 import { DatePickerField } from "@/components/date-picker";
 import { ErrorState } from "@/components/states";
 import { ResponsiveModal } from "@/components/responsive-modal";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { DocsHint } from "@/components/docs-hint";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -71,6 +73,45 @@ function CannotRaise({ error }: { error: ApiError }) {
   );
 }
 
+function OwnerEmail({ job }: { job: WorkOrder }) {
+  const owners = useResourceOwners(job.aircraft.id);
+  const owner = owners.data?.find(o => o.orgUser.id === job.billTo?.id);
+  const update = useUpdateResourceOwner(job.aircraft.id);
+  const [email, setEmail] = React.useState("");
+  if (owners.isLoading) return <Skeleton className="h-10 w-full" />;
+  if (owners.isError) return <ErrorState error={owners.error} onRetry={() => void owners.refetch()} />;
+  if (!owner) return (
+    <p>
+      The person billed is no longer an owner of this aircraft. Add them back on the{" "}
+      <Link to="/aircraft/$resourceId" params={{ resourceId: String(job.aircraft.id) }} search={{ tab: "owners" } as never} className="underline">
+        Owners panel
+      </Link>{" "}
+      or edit the job and choose who pays.
+    </p>
+  );
+  if (owner.orgUser.claimedAt || owner.orgUser.contactEmail) {
+    return <p>The owner’s details changed. Reopen the job to review them before sending.</p>;
+  }
+  return (
+    <form className="space-y-1.5" onSubmit={event => {
+      event.preventDefault();
+      if (!email.trim() || update.isPending) return;
+      update.mutate({ ownerId: owner.id, email: email.trim() });
+    }}>
+      <label htmlFor="invoice-owner-email" className="font-medium">Owner email</label>
+      <div className="flex flex-wrap gap-2">
+        <Input id="invoice-owner-email" type="email" required maxLength={254} className="min-w-36 flex-1"
+          value={email} onChange={event => setEmail(event.target.value)} disabled={update.isPending} />
+        <Button type="submit" size="sm" variant="outline" disabled={!email.trim() || update.isPending}>
+          {update.isPending ? "Saving…" : "Save email"}
+        </Button>
+      </div>
+      <p className="text-xs text-muted-foreground">Saves the address for this customer across all their aircraft. Saving sends nothing.</p>
+      {update.isError && <p role="alert" className="text-destructive">{update.error.message}</p>}
+    </form>
+  );
+}
+
 export function RaiseInvoiceModal({
   workOrder: w,
   open,
@@ -87,15 +128,16 @@ export function RaiseInvoiceModal({
   // the server refuses the bill, so say so here instead of offering a button that always fails.
   // One who has signed in is billed at their own login, like a member.
   const noAddress = !!w.billTo?.external && !w.billTo.claimed && !w.billTo.contactEmail;
-  const ownersQ = useResourceOwners(noAddress && open ? w.aircraft.id : undefined, { enabled: noAddress && open });
-  // Removed from the aircraft since: the Owners panel no longer lists them to add an address to.
-  const stillOwner = !ownersQ.data || ownersQ.data.some((o) => o.orgUser.id === w.billTo?.id);
+  const { roles, isDemo } = useAuth();
+  // Stripe setup opens in another tab. Recheck on return without losing the preview or due date.
+  const billing = useBilling({ enabled: open && !isDemo, refetchOnMount: "always", refetchOnWindowFocus: "always" });
+  const connected = !isDemo && billing.isSuccess && !!billing.data?.stripeEnabled;
   // How the bill reaches them, by the server's rule: Stripe's email at an address the shop
   // recorded; our own email (and the app) for anybody else, an owner who has signed in included.
   const sentBy = w.billTo?.contactEmail
     ? `Stripe emails it to ${w.billTo.contactEmail}`
     : `${w.billTo?.name ?? "The member"} gets it by email and in the app`;
-  const preview = useWorkOrderInvoicePreview(open && !noAddress ? w.id : null);
+  const preview = useWorkOrderInvoicePreview(open ? w.id : null);
   const raise = useRaiseWorkOrderInvoice();
   const [dueIn, setDueIn] = React.useState("0");
   const [dueOn, setDueOn] = React.useState("");
@@ -118,8 +160,11 @@ export function RaiseInvoiceModal({
   }, [open]);
   const tickedOk = (notTold.length === 0 || includeUnsent) && (unanswered.length === 0 || includeUnanswered);
 
+  const canIssue = connected && !billing.isFetching && !noAddress && preview.isSuccess &&
+    !!p && dueOk && tickedOk && !raise.isPending && !preview.isFetching;
+
   async function submit() {
-    if (!p || !dueOk || !tickedOk) return;
+    if (!canIssue || !p) return;
     try {
       await raise.mutateAsync({
         workOrderId: w.id,
@@ -148,10 +193,10 @@ export function RaiseInvoiceModal({
       open={open}
       onOpenChange={onOpenChange}
       size="lg"
-      title={`Invoice ${w.billTo?.name ?? "the owner"}`}
+      title={`Invoice preview for ${w.billTo?.name ?? "the owner"}`}
       description={
-        noAddress
-          ? `${w.label}.`
+        noAddress || isDemo
+          ? `${w.label}. Previewing sends nothing.`
           : `${w.label}. ${sentBy}; they pay online, or you record cash or a check.`
       }
       dataDocShot="work-order-raise-invoice"
@@ -160,33 +205,13 @@ export function RaiseInvoiceModal({
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={raise.isPending}>
             Cancel
           </Button>
-          <Button onClick={submit} disabled={noAddress || !p || !dueOk || !tickedOk || raise.isPending || preview.isFetching}>
+          <Button onClick={submit} disabled={!canIssue}>
             {raise.isPending ? "Raising…" : p ? `Raise ${formatMoney(p.total)} invoice` : "Raise invoice"}
           </Button>
         </div>
       }
     >
-      {noAddress ? (
-        <div className="text-sm">
-          {stillOwner ? (
-            <>
-              {w.billTo?.name ?? "The owner"} has no email address to send the invoice to. Add one on the aircraft's{" "}
-              <Link to="/aircraft/$resourceId" params={{ resourceId: String(w.aircraft.id) }} search={{ tab: "owners" } as never} className="font-medium underline-offset-2 hover:underline">
-                Owners panel
-              </Link>
-              , then raise it.
-            </>
-          ) : (
-            <>
-              {w.billTo?.name ?? "The person billed"} has no email address and is no longer an owner of this aircraft. Add them back on its{" "}
-              <Link to="/aircraft/$resourceId" params={{ resourceId: String(w.aircraft.id) }} search={{ tab: "owners" } as never} className="font-medium underline-offset-2 hover:underline">
-                Owners panel
-              </Link>{" "}
-              with their email, or edit the job and choose who pays.
-            </>
-          )}
-        </div>
-      ) : preview.isLoading ? (
+      {preview.isLoading ? (
         <Skeleton className="h-40 w-full" />
       ) : preview.isError ? (
         // A reason the bill cannot be raised (a taxable line with no rate, nothing left to bill) is
@@ -228,6 +253,28 @@ export function RaiseInvoiceModal({
             </tfoot>
           </table>
           {p.exemption && <p className="text-xs text-muted-foreground">{p.exemption.printed}</p>}
+          {isDemo ? (
+            <p className="rounded-md bg-muted p-3 text-sm">Sample invoice. Sending and payments are off in the demo.</p>
+          ) : (noAddress || !connected) && (
+            <section className="space-y-3 rounded-lg border bg-muted/30 p-3 text-sm" aria-label="Before sending">
+              <h3 className="flex items-center gap-2 font-semibold">Before sending <DocsHint topic="work-order-invoice" /></h3>
+              {noAddress && <OwnerEmail key={`${w.id}-${w.billTo?.id}`} job={w} />}
+              {billing.isLoading ? <p>Checking billing…</p> : billing.isError ? (
+                <ErrorState error={billing.error} onRetry={() => void billing.refetch()} />
+              ) : !connected && (
+                canManageBillingSettings(roles) ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="min-w-40 flex-1">{billing.data?.stripeAccountId ? "Finish payment setup in Billing." : "Choose Connect payouts in Billing."} This preview stays open.</p>
+                    <Button asChild size="sm" variant="outline">
+                      <Link to="/settings" search={{ tab: "billing" } as never} target="_blank" rel="noopener">
+                        {billing.data?.stripeAccountId ? "Review Stripe setup" : "Connect Stripe"}
+                      </Link>
+                    </Button>
+                  </div>
+                ) : <p>Ask the organization owner to connect Stripe in Settings → Billing.</p>
+              )}
+            </section>
+          )}
           {notTold.length > 0 && (
             <div className="rounded-md border border-border bg-muted/40 p-3 text-[13px]" data-testid="invoice-not-told">
               <p className="font-medium">

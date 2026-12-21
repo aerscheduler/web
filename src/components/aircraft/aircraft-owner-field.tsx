@@ -186,7 +186,7 @@ export function OwnerField({
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
-              <Label htmlFor="ac-owner-email">Email</Label>
+              <Label htmlFor="ac-owner-email">Email (optional)</Label>
               <Input
                 id="ac-owner-email"
                 type="email"
@@ -234,7 +234,7 @@ export function OwnerField({
         </div>
       )}
       <p className="text-xs text-muted-foreground">
-        Billed for work on this aircraft. They go on your roster so you can invoice them; they cannot sign in.
+        You can price the job now and add an email before sending the invoice.
         Co-owners go on the aircraft&apos;s Owners panel.
       </p>
     </div>

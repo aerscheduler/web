@@ -1,12 +1,11 @@
 import * as React from "react";
 import { toast } from "sonner";
 import { useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link } from "@tanstack/react-router";
 import { Check, Clock, MoreHorizontal, Paperclip, Pencil, Phone, Plus, Receipt, ScanSearch, Send, ShieldCheck, Trash2, UserRound, X } from "lucide-react";
 import {
   useAdMode,
   useAddWorkOrderAdItems,
-  useBilling,
   useRecordOwnerAnswer,
   useRemoveWorkOrderItem,
   useRemoveWorkOrderLine,
@@ -581,9 +580,7 @@ export function WorkOrderWorkTable({
 
   // Each step is read from the job (see FirstJobGuide): the buttons open the forms this page
   // already has, so doing the step from the Add menu ticks it just the same.
-  const billingQ = useBilling({ enabled: !!guide && canInvoice });
-  const navigate = useNavigate();
-  const stripeOn = Boolean(billingQ.data?.stripeEnabled);
+  const previewAction = mayRaise && !raiseBlock ? { label: "Preview invoice", onClick: () => setRaising(true) } : undefined;
   const firstFound = items.find((i) => i.source === "found");
   const guideSteps: FirstJobGuideStep[] = [
     {
@@ -607,35 +604,29 @@ export function WorkOrderWorkTable({
       title: "Send it to the owner",
       body: w.billTo?.contactEmail
         ? `${w.billTo.name ?? "The owner"} gets an email to approve, decline or put off each finding. Prices go only to the person billed.`
-        : "Every owner is emailed to approve, decline or put off each finding. Add an email on the aircraft's Owners panel to reach them.",
+        : w.billTo?.external && !w.billTo.claimed && previewAction
+          ? "Add the owner's email in Preview invoice to send findings for approval. Saving the address sends nothing."
+          : "Send findings for approval or record the owner's answer by phone.",
       done: items.some((i) => i.sentToOwnerAt != null),
       action: mayAsk && unsent.length > 0 && !sendBlocked ? { label: "Send to owner", onClick: () => void send() } : undefined,
       waiting: sendBlocked && audienceQ.data?.blocked ? audienceQ.data.blocked : "Write up a finding first.",
     },
     {
       id: "invoice",
-      title: "Raise the invoice",
+      title: "Preview and raise the invoice",
       body: "Labor and parts go on one invoice with the WO number, the tail and the meters. The owner pays it by card or ACH.",
       done: frozen,
-      action:
-        mayRaise && stripeOn && !raiseBlock
-          ? { label: "Raise invoice", onClick: () => setRaising(true) }
-          : //A new shop has no billing row at all (the settings are created lazily), which is
-            //"not connected", not "unknown": offer the way there rather than a dead sentence.
-            canInvoice && !billingQ.isLoading && !stripeOn
-            ? { label: "Connect billing", onClick: () => void navigate({ to: "/settings", search: { tab: "billing" } as never }) }
-            : undefined,
-      waiting: !canInvoice
-        ? "An admin raises the invoice."
-        : raiseBlock
-          ? raiseBlock.message
-        : !stripeOn
-          ? "Connect billing first, in Settings, Billing."
-          : !w.billTo
-            ? "Choose who pays under Details."
-            : "Add a priced line first.",
+      action: previewAction,
+      waiting: !canInvoice ? "An admin raises the invoice." : raiseBlock?.message ??
+        (!w.billTo ? "Choose who pays under Details." : "Add a priced line first."),
     },
   ];
+
+  // Pricing is useful even if there is no finding to send for approval.
+  const current = guideSteps.find(step => !step.done);
+  if (current && current.id !== "invoice" && previewAction) {
+    current.secondary = previewAction;
+  }
 
   const loading = itemsQ.isLoading || linesQ.isLoading;
   const failed = itemsQ.isError ? itemsQ : linesQ.isError ? linesQ : null;
@@ -675,12 +666,12 @@ export function WorkOrderWorkTable({
                     <ExplainedButton
                       size="sm"
                       onClick={() => setRaising(true)}
-                      aria-label="Raise invoice"
+                      aria-label="Preview invoice"
                       disabled={!!raiseBlock}
                       explain={raiseExplain?.node}
                       summary={raiseExplain?.text}
                     >
-                      <Receipt className="size-4" /> {phone ? "Raise" : "Raise invoice"}
+                      <Receipt className="size-4" /> {phone ? "Preview" : "Preview invoice"}
                     </ExplainedButton>
                   ) : undefined,
                 }

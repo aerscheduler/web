@@ -709,7 +709,7 @@ test.describe("an owner the shop writes down", () => {
     await page.goto("/billing");
     // The console remounts a second or two after a full load and can swallow the first click.
     await expect(async () => {
-      await page.getByRole("button", { name: "New invoice" }).click();
+      await page.getByRole("button", { name: "New invoice" }).first().click();
       await expect(page.getByRole("dialog")).toBeVisible({ timeout: 2000 });
     }).toPass({ timeout: 20_000 });
     await page.getByRole("dialog").getByLabel("Customer", { exact: true }).click();

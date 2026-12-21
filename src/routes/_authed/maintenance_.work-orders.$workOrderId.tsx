@@ -411,7 +411,7 @@ function WorkOrderBody({ workOrder: w }: { workOrder: WorkOrder }) {
                   {admin ? (
                     <div className="flex flex-wrap gap-2">
                       <Button size="sm" onClick={() => setRaising("bill")}>
-                        Raise invoice
+                        Preview invoice
                       </Button>
                       <Button size="sm" variant="outline" onClick={() => void saveField({ noInvoice: true })}>
                         Not billing it

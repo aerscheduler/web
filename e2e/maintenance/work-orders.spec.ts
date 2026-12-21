@@ -381,8 +381,8 @@ test("the desk adds labor and a part priced from the shop's rates, and sees the 
 
   // The admin's preview, priced by the server exactly as it will be raised. Raising itself needs
   // Stripe, which this stack does not have, so the test stops at the priced bill.
-  await card.getByRole("button", { name: "Raise invoice" }).click();
-  const raise = page.getByRole("dialog").filter({ hasText: `Invoice ${OWNER_NAME}` });
+  await card.getByRole("button", { name: "Preview invoice" }).click();
+  const raise = page.getByRole("dialog").filter({ hasText: `Invoice preview for ${OWNER_NAME}` });
   await expect(raise.getByText("Labor: 1.5 h at $95.00/h, E2E-Replaced exhaust gasket")).toBeVisible();
   await expect(raise.getByText("E2E-Exhaust gasket, P/N E2E-77-1234 (2 x $46.00)")).toBeVisible();
   const preview = await unwrap(await request.post(`${base()}/work-orders/${job.id}/invoice/preview`, { headers: owner }));
@@ -420,10 +420,12 @@ test("the invoice preview names a priced finding never sent to the owner, and wa
   expect(refused.status()).toBe(409);
   expect((await refused.json()).message).toBe("1 finding with charges was never sent to the owner. Send it, record the owner's answer, mark it done, or take its lines off.");
 
+  // Isolate the approval gate from the disconnected test school's separate billing gate.
+  await page.route("**/organizations/billing", route => route.fulfill({ json: { data: { stripeEnabled: true, enabled: true } } }));
   await page.goto(`/maintenance/work-orders/${job.id}`);
   await settled(page, '[data-doc-shot="work-order-work"]');
-  await page.locator('[data-doc-shot="work-order-work"]').getByRole("button", { name: "Raise invoice" }).click();
-  const raise = page.getByRole("dialog").filter({ hasText: `Invoice ${OWNER_NAME}` });
+  await page.locator('[data-doc-shot="work-order-work"]').getByRole("button", { name: "Preview invoice" }).click();
+  const raise = page.getByRole("dialog").filter({ hasText: `Invoice preview for ${OWNER_NAME}` });
   const notTold = raise.getByTestId("invoice-not-told");
   await expect(notTold).toContainText("E2E-Chafed alternator wire");
   await expect(notTold).toContainText("$55.00");
@@ -532,7 +534,7 @@ test.describe("as a technician", () => {
     await expect(card.getByRole("button", { name: 'More for "E2E-Safety-wired the exhaust clamps"' })).toBeVisible();
     await expect(card.getByRole("button", { name: 'More for "E2E-Replaced exhaust gasket"' })).toHaveCount(0);
     // No Raise invoice for a technician.
-    await expect(card.getByRole("button", { name: "Raise invoice" })).toHaveCount(0);
+    await expect(card.getByRole("button", { name: "Preview invoice" })).toHaveCount(0);
 
     await card.getByRole("button", { name: "Add", exact: true }).click();
     await page.getByRole("option", { name: /^Part/ }).click();
@@ -748,3 +750,57 @@ test("a person's avatar shows who they are on hover and opens their profile on c
   await owner.click();
   await expect(page).toHaveURL(new RegExp(`/people/${ownerOrgUserId}`));
 });
+
+for (const role of ["owner", "admin"] as const) {
+  test.describe(`First invoice as ${role}`, () => {
+    test.use({ storageState: `.auth/${role}.json` });
+
+    test("preview without an address or Stripe, then save the billed owner's email inline", async ({ page, request }) => {
+      const [person] = await unwrap(await request.get(`${base()}/resources/${resourceId}/owners`, { headers: owner }));
+      const url = `${base()}/resources/${resourceId}/owners/${person.id}`;
+      expect((await request.patch(url, { headers: owner, data: { email: null } })).ok()).toBe(true);
+      const job = await unwrap(await request.post(`${base()}/work-orders`, {
+        headers: owner, data: { resourceId, status: "requested", complaint: "E2E-First invoice", holdOwnerNotices: true },
+      }));
+      jobIds.push(job.id);
+      const line = await request.post(`${base()}/work-orders/${job.id}/lines`, {
+        headers: owner, data: { category: "part", description: "E2E-Filter", unitPriceCents: 6500 },
+      });
+      expect(line.ok(), await line.text()).toBe(true);
+      const bill = `${base()}/work-orders/${job.id}/invoice`;
+      const preview = await request.post(`${bill}/preview`, { headers: owner });
+      expect(preview.status(), await preview.text()).toBe(200);
+      expect((await unwrap(preview)).subtotal).toBe(6500);
+      const refused = await request.post(bill, { headers: owner, data: { previewOnly: true } });
+      expect(refused.status()).toBe(400);
+      expect((await refused.json()).message).toContain("no email");
+      await page.goto(`/maintenance/work-orders/${job.id}?tour=true`);
+      await settled(page, '[data-doc-shot="work-order-work"]');
+      await page.getByTestId("first-job-guide").getByRole("button", { name: "Preview invoice" }).click();
+      const dialog = page.getByRole("dialog").filter({ hasText: OWNER_NAME });
+      await expect(dialog.getByText("E2E-Filter")).toBeVisible();
+      const issue = dialog.getByRole("button", { name: /^Raise .* invoice$/ });
+      await expect(issue).toBeDisabled();
+      const address = `e2e.first.${role}.${TAIL.toLowerCase()}@example.com`;
+      await dialog.getByLabel("Owner email").fill(address);
+      const saved = page.waitForResponse(r => r.url().endsWith(`/owners/${person.id}`) && r.request().method() === "PATCH");
+      await dialog.getByRole("button", { name: "Save email" }).click();
+      expect((await saved).ok()).toBe(true);
+      await expect(dialog).toContainText(address);
+      if (role === "owner") {
+        const popup = page.waitForEvent("popup");
+        await dialog.getByRole("link", { name: /Connect Stripe/ }).click();
+        const settings = await popup;
+        await expect(settings.getByRole("button", { name: "Connect payouts" })).toBeVisible();
+        await settings.close();
+        await expect(dialog).toContainText(address);
+      } else {
+        await expect(dialog).toContainText("Ask the organization owner");
+      }
+      await expect(issue).toBeDisabled();
+      const latest = await unwrap(await request.get(`${base()}/work-orders/${job.id}`, { headers: owner }));
+      expect(latest.billTo.contactEmail).toBe(address);
+      expect(latest.invoice).toBeNull();
+    });
+  });
+}

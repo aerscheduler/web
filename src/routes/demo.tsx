@@ -13,7 +13,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { isDemoSync, useAuth } from "@/lib/auth";
-import { ApiError, isTokenExpired } from "@/lib/api";
+import type { WorkOrder } from "@/types/api";
+import { api, ApiError, isTokenExpired } from "@/lib/api";
 import { getDemoMeta } from "@/lib/demo";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -24,11 +25,11 @@ import { LogoLockup } from "@/components/logo";
  * for a mechanic sent here from the shop side of the site or from setup. An allowlist,
  * never a path, so the parameter cannot send anybody anywhere else.
  */
-type Landing = "work-orders";
+type Landing = "work-orders" | "sample-invoice";
 
 export const Route = createFileRoute("/demo")({
   validateSearch: (search: Record<string, unknown>): { to?: Landing } =>
-    search.to === "work-orders" ? { to: "work-orders" } : {},
+    search.to === "work-orders" || search.to === "sample-invoice" ? { to: search.to } : {},
   component: DemoEntry,
 });
 
@@ -85,7 +86,7 @@ function identityFor(role: DemoRole) {
 const SHOP_ROLES: DemoRole[] = ["owner", "admin", "technician"];
 
 function landingFor(role: DemoRole, to: Landing | undefined) {
-  if (to === "work-orders" && SHOP_ROLES.includes(role)) {
+  if (to && SHOP_ROLES.includes(role)) {
     return { to: "/maintenance", search: { view: "work-orders" } };
   }
   if (role === "technician") return { to: "/maintenance" };
@@ -122,7 +123,7 @@ function DemoEntry() {
     if (!resuming || checked.current) return;
     checked.current = true;
     void navigate({
-      ...(to === "work-orders" ? { to: "/maintenance", search: { view: "work-orders" } } : { to: "/dashboard" }),
+      ...(to ? { to: "/maintenance", search: { view: "work-orders" } } : { to: "/dashboard" }),
       replace: true,
     } as never);
   }, [resuming, navigate, to]);
@@ -144,6 +145,20 @@ function DemoEntry() {
           await switchDemoRole(identity.orgUserId);
           qc.clear();
           became = role;
+        }
+      }
+      // Resolve the customer's job inside the leased sandbox. IDs change with every reset.
+      if (to === "sample-invoice" && became === "owner" && isDemoSync()) {
+        const jobs = await api<WorkOrder[]>("/work-orders", { query: { state: "open" } }).catch(() => []);
+        const sample = jobs.find(w => w.billTo?.external && !w.invoice && (w.chargesCents ?? 0) > 0);
+        if (sample) {
+          await navigate({
+            to: "/maintenance/work-orders/$workOrderId",
+            params: { workOrderId: String(sample.id) },
+            search: { tour: true },
+            replace: true,
+          });
+          return;
         }
       }
       await navigate({ ...landingFor(became, to), replace: true } as never);
@@ -180,11 +195,12 @@ function DemoEntry() {
           <LogoLockup />
         </div>
         <h1 className="text-center text-[28px] font-semibold tracking-tight text-balance sm:text-[32px]">
-          Who do you want to try it as?
+          {to === "sample-invoice" ? "Try a sample customer" : "Who do you want to try it as?"}
         </h1>
         <p className="mx-auto mt-2 max-w-xl text-center text-[15px] leading-relaxed text-muted-foreground">
-          A sample flight school with a fleet, a roster, a maintenance shop and a few months of
-          history. Nothing here is real, and you can switch roles any time from the banner.
+          {to === "sample-invoice"
+            ? "Open a sample job as the shop owner. Choose Preview invoice to see the charges. Nothing leaves the demo."
+            : "A sample flight school with a fleet, a roster, a maintenance shop and a few months of history. Nothing here is real, and you can switch roles any time from the banner."}
         </p>
 
         {error ? (
@@ -196,6 +212,13 @@ function DemoEntry() {
           </div>
         ) : null}
 
+        {to === "sample-invoice" ? (
+          <div className="mt-6 text-center">
+            <Button onClick={() => void start("owner")} disabled={starting != null}>
+              {starting ? "Opening…" : "Open sample work order"}
+            </Button>
+          </div>
+        ) : (
         <div className="mt-8 grid gap-3 sm:grid-cols-2">
           {roles.map(({ role, title, blurb, icon: Icon }) => (
             <button
@@ -220,6 +243,7 @@ function DemoEntry() {
             </button>
           ))}
         </div>
+        )}
       </div>
     </div>
   );

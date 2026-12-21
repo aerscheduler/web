@@ -634,3 +634,39 @@ test.describe("Onboarding asks for the school's time zone", () => {
     expect(home.timeZone).toBe("America/Chicago");
   });
 });
+
+test.describe("Shop setup", () => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+  test("a sample customer stays in a separate demo tab", async ({ page, request }) => {
+    await signupFresh(page, "E2E-Shop owner");
+    await page.getByRole("button", { name: /I run a maintenance shop/ }).click();
+    await page.getByLabel("Shop name").fill("E2E-Shop " + Date.now());
+    await pickAirport(page, "KAPA", /KAPA Centennial Airport/i);
+    await page.getByRole("button", { name: "Create shop" }).click();
+    await page.getByRole("button", { name: "Skip for now" }).click();
+    await expect(page.getByLabel("Email (optional)")).toBeVisible();
+    await page.locator("#shop-owner-name").fill("E2E-Real owner");
+    const shop = await apiAuthOrg(request, await bearerToken(page));
+    expect(shop.organizationType).toBe("maintenance_shop");
+    const popup = page.waitForEvent("popup");
+    await page.getByRole("link", { name: "Try a sample customer" }).click();
+    const sample = await popup;
+    const writes: string[] = [];
+    sample.on("request", r => {
+      if (/\/invoice$|\/stripe\//.test(new URL(r.url()).pathname)) writes.push(r.url());
+    });
+    const priced = sample.waitForResponse(r => r.url().endsWith("/invoice/preview"));
+    await sample.getByRole("button", { name: "Open sample work order" }).click();
+    await expect(sample.getByTestId("demo-banner")).toBeVisible();
+    await sample.getByTestId("first-job-guide").getByRole("button", { name: "Preview invoice" }).click();
+    expect((await priced).status()).toBe(200);
+    await expect(sample.getByText(/Sample invoice\. Sending/)).toBeVisible();
+    await expect(sample.getByRole("button", { name: /^Raise .* invoice$/ })).toBeDisabled();
+    expect(writes).toEqual([]);
+    await sample.close();
+    // A session refresh may rotate the token. Verify the authenticated organization.
+    expect((await apiAuthOrg(request, await bearerToken(page))).id).toBe(shop.id);
+    expect(await apiGet(request, await bearerToken(page), "/work-orders")).toEqual([]);
+    await expect(page.locator("#shop-owner-name")).toHaveValue("E2E-Real owner");
+  });
+});

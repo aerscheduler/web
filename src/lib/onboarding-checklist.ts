@@ -368,7 +368,7 @@ export const CHECKLIST: ChecklistItem[] = [
   {
     id: "job-invoice",
     title: "Raise the invoice for a job",
-    blurb: "Raise invoice on a work order bills its labor and parts to the owner, with the WO number and meters on it.",
+    blurb: "Preview labor, parts and tax on the work order. Add the owner’s email and connect Stripe when you’re ready to send it.",
     icon: Receipt,
     to: "/maintenance",
     search: { view: "work-orders" },

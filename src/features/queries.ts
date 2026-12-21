@@ -783,7 +783,7 @@ export function useRatingsPage(paging: PagingState, opts?: QueryOpts) {
   return usePagedList<OrganizationRating>(["ratings"], "/organizations/ratings", paging, undefined, opts);
 }
 
-export function useBilling(opts?: QueryOpts) {
+export function useBilling(opts?: QueryOpts & { refetchOnWindowFocus?: "always"; refetchOnMount?: "always" }) {
   return useQuery({
     queryKey: ["billing"],
     queryFn: () => api<OrganizationBillingSettings>("/organizations/billing"),
@@ -1631,8 +1631,8 @@ export function useUpdateResourceOwner(resourceId: number) {
       // A corrected name shows on the roster and on every other aeroplane they own.
       void qc.invalidateQueries({ queryKey: ["members"] });
       void qc.invalidateQueries({ queryKey: ["resources", "owners"] });
-      // An address added is somebody Send to owner can now reach.
-      void qc.invalidateQueries({ queryKey: ["workOrders", "sendAudience"] });
+      // Both the job's bill-to and the send audience use the owner's contact details.
+      return qc.invalidateQueries({ queryKey: ["workOrders"] });
     },
   });
 }
@@ -6717,7 +6717,7 @@ export function useSetWorkOrderSettings() {
 
 /**
  * The job's bill as the server would raise it now. Keyed under ["workOrders"] so a line added
- * anywhere re-prices it; fetched only while the Raise invoice dialog is open.
+ * anywhere re-prices it. Shared by the work table, completion prompt and invoice preview.
  */
 export function useWorkOrderInvoicePreview(workOrderId: number | null, opts?: QueryOpts) {
   return useQuery({

@@ -20,6 +20,7 @@ export type FirstJobGuideStep = {
   done: boolean;
   /** The button, when the step can be done from here right now. */
   action?: { label: string; onClick: () => void };
+  secondary?: { label: string; onClick: () => void };
   /** Why there is no button yet, when there is not. */
   waiting?: string;
 };
@@ -86,11 +87,16 @@ export function FirstJobGuide({ steps, onClose }: { steps: FirstJobGuideStep[]; 
             ? next.body
             : "Every job runs the same way: the owner's request, what you find, their answer, the work, the invoice. Everything here went on this job for real."}
         </p>
+        {next?.secondary && (
+          <Button size="sm" variant="outline" className="shrink-0 self-start sm:self-auto" onClick={next.secondary.onClick}>
+            <Receipt className="size-3.5" /> {next.secondary.label}
+          </Button>
+        )}
         {next?.action ? (
           <Button size="sm" className="shrink-0 self-start sm:self-auto" onClick={next.action.onClick}>
             <NextIcon className="size-3.5" /> {next.action.label}
           </Button>
-        ) : next?.waiting ? (
+        ) : next?.waiting && !next.secondary ? (
           <p className="shrink-0 text-[11px] font-medium text-muted-foreground">{next.waiting}</p>
         ) : !next ? (
           <Button size="sm" variant="outline" className="shrink-0 self-start sm:self-auto" onClick={onClose}>

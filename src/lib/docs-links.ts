@@ -643,6 +643,12 @@ export const DOCS_TOPICS = {
     href: "maintenance/run-a-work-order#the-work-on-the-job",
     linkLabel: "The work on a job",
   },
+  "work-order-invoice": {
+    title: "Preview a work order invoice",
+    summary: "Review charges, tax and fees before connecting Stripe or adding an owner email. Only raising the invoice sends it.",
+    href: "maintenance/run-a-work-order#raise-the-invoice",
+    linkLabel: "Preview and send an invoice",
+  },
   "work-order-lines": {
     title: "Work and charges",
     summary:

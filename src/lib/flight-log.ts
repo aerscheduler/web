@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, getToken } from "@/lib/api";
+import { track } from "@/lib/analytics";
 import { API_URL } from "@/lib/env";
 
 export type FlightLogRole = "student" | "renter" | "instructor";
@@ -987,7 +988,10 @@ export function useCreateFlightLogEntry() {
   return useMutation({
     mutationFn: (input: FlightLogEntryMutationInput) =>
       api<FlightLogEntry>("/me/flight-log/entries", { method: "POST", body: input }),
-    onSuccess: invalidate,
+    onSuccess: (entry) => {
+      track("logbook_entry_created", { aircraft: entry.flightTenths > 0 });
+      return invalidate();
+    },
   });
 }
 
@@ -1033,7 +1037,13 @@ export function useImportFlightLogCsv() {
     mutationFn: (payload: { csv: string; dryRun?: boolean; reviewId?: string; decisions?: ImportDecisions }) =>
       api<FlightLogImportSummary>("/me/flight-log/import", { method: "POST", body: payload }),
     onSuccess: (res) => {
-      if (!res.dryRun && res.importedCount > 0) invalidate();
+      // Keep CSV contents and pilot identifiers out of analytics.
+      if (res.dryRun) {
+        track("logbook_import_previewed", { needs_review: Boolean(res.matches?.length), has_errors: res.errorCount > 0 });
+      } else if (res.importedCount > 0) {
+        track("logbook_import_completed");
+        invalidate();
+      }
     },
   });
 }
@@ -1045,7 +1055,10 @@ export function useRequestFlightLogSignature() {
       api<FlightLogEntry>(`/me/flight-log/entries/${logEntryId}/request-signature`, {
         method: "POST",
       }),
-    onSuccess: invalidate,
+    onSuccess: () => {
+      track("logbook_signature_requested");
+      return invalidate();
+    },
   });
 }
 
@@ -1096,7 +1109,10 @@ export function useCreateExternalSignLink() {
         method: "POST",
         body: {},
       }),
-    onSuccess: invalidate,
+    onSuccess: () => {
+      track("logbook_signature_link_created");
+      return invalidate();
+    },
   });
 }
 

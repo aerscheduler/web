@@ -78,9 +78,10 @@ test.describe("Flight Log Pro (Manual CRUD, CSV import/dedup, Currency, IACRA 87
 
     // 2. Check FAA Currency tab reflects the 3 day + 3 night landings
     await page.getByRole("button", { name: /FAA Currency/i }).click();
-    await expect(page.getByText(/Day VFR Passenger/i)).toBeVisible();
-    await expect(page.getByText(/Night VFR Passenger/i)).toBeVisible();
-    await expect(page.getByText(/Current/i).first()).toBeVisible();
+    const passengerClass = page.getByRole("region", { name: "Airplane Single-Engine Land" });
+    await expect(passengerClass.getByText(/Day VFR Passenger/i)).toBeVisible();
+    await expect(passengerClass.getByText(/Night VFR Passenger/i)).toBeVisible();
+    await expect(passengerClass.getByText("Current", { exact: true }).first()).toBeVisible();
 
     // 3. Check IACRA 8710-1 tab displays ASEL totals + Print checkride binder works under print media
     await page.getByRole("button", { name: /IACRA 8710-1/i }).click();
@@ -656,5 +657,27 @@ test.describe("Flight Log Wave 2 (DPE Audit, Route Map, LogTen/Garmin import, Ex
       data: { totalTenths: 50 },
     });
     expect(lockRes.status()).toBe(409);
+  });
+});
+
+test.describe("Free pilot logbook signup", () => {
+  test.use({ storageState: { cookies: [], origins: [] }, viewport: { width: 390, height: 844 } });
+
+  test("a pilot from search opens a free logbook without creating a school", async ({ page }) => {
+    await page.goto("/signup?src=logbook&utm_source=organic");
+    await dismissCookieBanner(page);
+    await expect(page.getByRole("heading", { name: "Start your free pilot logbook" })).toBeVisible();
+    await expect(page.getByText(/90 days free|Work email/i)).toHaveCount(0);
+    await page.getByLabel("Your name").fill("E2E Personal Pilot");
+    await page.getByLabel("Email", { exact: true }).fill(`e2e-logbook-${Date.now()}@example.com`);
+    await page.getByLabel("Password", { exact: true }).fill("PilotTest123!");
+    const registration = page.waitForResponse(r => r.url().endsWith("/users") && r.request().method() === "POST");
+    await page.getByRole("button", { name: "Create free logbook" }).click();
+    expect((await registration).ok()).toBeTruthy();
+    // In local development the API verifies new accounts immediately.
+    await page.waitForURL(/\/me\/logbook/);
+    await expect(page.getByRole("heading", { name: /^Flight log$/i })).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole("heading", { name: /^Flight log$/i })).toBeVisible();
   });
 });

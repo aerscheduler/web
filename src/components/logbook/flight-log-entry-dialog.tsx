@@ -83,6 +83,7 @@ function mapPlaneToCategoryClass(
   if (cat.includes("helicopter") || cls.includes("helicopter")) return "RH";
   if (cat.includes("gyro") || cls.includes("gyro")) return "RG";
   if (cat.includes("glider")) return "GLIDER";
+  if (cat && cat !== "airplane") return "OTHER";
   if (cls.includes("multi") && cls.includes("sea")) return "AMES";
   if (cls.includes("multi")) return "AMEL";
   if (cls.includes("sea")) return "ASES";
@@ -154,6 +155,8 @@ export function FlightLogEntryDialog({
   const [tailNumber, setTailNumber] = React.useState("");
   const [makeModel, setMakeModel] = React.useState("");
   const [categoryClass, setCategoryClass] = React.useState<FlightCategoryClass>("ASEL");
+  const device = ["ATD", "FTD", "FFS"].includes(categoryClass);
+  const nonFlight = device || flightType === "sim" || flightType === "ground";
   const [departureIcao, setDepartureIcao] = React.useState("");
   const [destinationIcao, setDestinationIcao] = React.useState("");
   const [route, setRoute] = React.useState("");
@@ -435,12 +438,12 @@ export function FlightLogEntryDialog({
       hobbsIn: entry?.hobbsIn ?? null,
       tachOut: entry?.tachOut ?? null,
       tachIn: entry?.tachIn ?? null,
-      totalTenths: inferredTotal,
-      picTenths,
-      sicTenths,
+      totalTenths: nonFlight ? 0 : inferredTotal,
+      picTenths: nonFlight ? 0 : picTenths,
+      sicTenths: nonFlight ? 0 : sicTenths,
       dualReceivedTenths,
       dualGivenTenths,
-      soloTenths,
+      soloTenths: nonFlight ? 0 : soloTenths,
       nightTenths,
       crossCountryTenths,
       actualInstrumentTenths,
@@ -476,7 +479,19 @@ export function FlightLogEntryDialog({
       setFormError("Please enter a flight date.");
       return null;
     }
+    if (!isSigned && device && flightType !== "sim" && flightType !== "ground") {
+      setFormError("Select Simulator / ATD or choose an aircraft category.");
+      return null;
+    }
     const payload = buildPayload();
+    if (!isSigned && flightType === "sim" && !payload.simTenths) {
+      setFormError("Enter the duration in Sim / ATD before saving a simulator session.");
+      return null;
+    }
+    if (!isSigned && flightType === "ground" && !payload.groundTenths) {
+      setFormError("Enter the duration in Ground before saving a ground lesson.");
+      return null;
+    }
     if (
       !isSigned &&
       (payload.totalTenths ?? 0) + (payload.simTenths ?? 0) + (payload.groundTenths ?? 0) <= 0
@@ -608,7 +623,11 @@ export function FlightLogEntryDialog({
 
   function handleFlightTypeChange(nextType: string) {
     setFlightType(nextType);
-    if (nextType === "instructor") setRoleOnFlight("instructor");
+    if (!isReservation) {
+      setRoleOnFlight(nextType === entry?.type ? entry.roleOnFlight : nextType === "instructor" ? "instructor" : "student");
+      if (nextType === "sim" && !device) setCategoryClass("ATD");
+      if (nextType !== "sim" && nextType !== "ground" && device) setCategoryClass("ASEL");
+    }
     if (!entry && nextType === "dual" && !instructorName.trim() && !touchedRef.current.instructor) {
       if (instructorSuggestions[0]) setInstructorName(instructorSuggestions[0]);
     }
@@ -619,6 +638,13 @@ export function FlightLogEntryDialog({
 
   function mirrorTotalForType(val: string, type: string) {
     if (entry) return;
+    // Clear only auto-filled fields when a pilot changes the session type.
+    if (!touchedRef.current.pic) setPicStr("");
+    if (!touchedRef.current.solo) setSoloStr("");
+    if (!touchedRef.current.dualRecv) setDualRecvStr("");
+    if (!touchedRef.current.dualGiven) setDualGivenStr("");
+    if (!touchedRef.current.sim) setSimStr("");
+    if (!touchedRef.current.ground) setGroundStr("");
     if (type === "dual") {
       if (!touchedRef.current.dualRecv) setDualRecvStr(val);
     } else if (type === "solo") {
@@ -717,6 +743,8 @@ export function FlightLogEntryDialog({
               <Badge variant="outline" className="gap-1">
                 <Clock className="size-3" /> Signature requested
               </Badge>
+            ) : entry && entry.dualReceivedTenths > 0 && entry.roleOnFlight !== "instructor" ? (
+              <Badge variant="outline">Needs CFI signature</Badge>
             ) : null}
           </div>
           <DialogDescription>
@@ -793,7 +821,10 @@ export function FlightLogEntryDialog({
               <Select
                 value={categoryClass}
                 disabled={isSigned}
-                onValueChange={(v) => setCategoryClass(v as FlightCategoryClass)}
+                onValueChange={(v) => {
+                  if (!isReservation && ["ATD", "FTD", "FFS"].includes(v) && flightType !== "ground") handleFlightTypeChange("sim");
+                  setCategoryClass(v as FlightCategoryClass);
+                }}
               >
                 <SelectTrigger id="fl-cat" className="w-full">
                   <SelectValue />
@@ -810,7 +841,7 @@ export function FlightLogEntryDialog({
 
             <div className="min-w-0 space-y-1">
               <Label>Flight type</Label>
-              <Select value={flightType} disabled={isSigned} onValueChange={handleFlightTypeChange}>
+              <Select value={flightType} disabled={isSigned || isReservation} onValueChange={handleFlightTypeChange}>
                 <SelectTrigger id="fl-type" className="w-full">
                   <SelectValue />
                 </SelectTrigger>
@@ -1018,16 +1049,16 @@ export function FlightLogEntryDialog({
               Flight & training time (hours)
             </div>
             <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-4">
-              <HourField id="fl-total" label="Total" value={totalStr} onChange={handleTotalChange} disabled={isSigned} />
+              <HourField id="fl-total" label="Total" value={nonFlight ? "" : totalStr} onChange={handleTotalChange} disabled={isSigned || nonFlight} />
               <HourField
                 id="fl-pic"
                 label="PIC"
-                value={picStr}
+                value={nonFlight ? "" : picStr}
                 onChange={(v) => {
                   touchedRef.current.pic = true;
                   setPicStr(v);
                 }}
-                disabled={isSigned}
+                disabled={isSigned || nonFlight}
               />
               <HourField
                 id="fl-dual-r"
@@ -1042,12 +1073,12 @@ export function FlightLogEntryDialog({
               <HourField
                 id="fl-solo"
                 label="Solo"
-                value={soloStr}
+                value={nonFlight ? "" : soloStr}
                 onChange={(v) => {
                   touchedRef.current.solo = true;
                   setSoloStr(v);
                 }}
-                disabled={isSigned}
+                disabled={isSigned || nonFlight}
               />
               <HourField id="fl-night" label="Night" value={nightStr} onChange={setNightStr} disabled={isSigned} />
               <HourField id="fl-xc" label="Cross-country" value={xcStr} onChange={setXcStr} disabled={isSigned} />
@@ -1083,7 +1114,7 @@ export function FlightLogEntryDialog({
                 }}
                 disabled={isSigned}
               />
-              <HourField id="fl-sic" label="SIC" value={sicStr} onChange={setSicStr} disabled={isSigned} />
+              <HourField id="fl-sic" label="SIC" value={nonFlight ? "" : sicStr} onChange={setSicStr} disabled={isSigned || nonFlight} />
             </div>
           </div>
 

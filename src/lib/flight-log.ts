@@ -155,6 +155,12 @@ export interface FlightLogAircraftSummary {
 export type FaaCurrencyStatus = "current" | "expiring_soon" | "expired" | "grace";
 
 export interface FaaCurrencySnapshot {
+  passengerClasses?: Array<{
+    categoryClass: string;
+    label: string;
+    dayVfr: FaaCurrencySnapshot["dayVfr"];
+    nightVfr: FaaCurrencySnapshot["nightVfr"];
+  }>;
   dayVfr: {
     status: "current" | "expiring_soon" | "expired";
     count: number;
@@ -409,7 +415,23 @@ export interface FlightLogEntryMutationInput {
   remarks?: string | null;
 }
 
+interface ImportFlight {
+  tailNumber: string | null;
+  route: string | null;
+  totalTenths: number;
+}
+
+export type ImportDecisions = Record<number, "skip" | "import">;
+
 export interface FlightLogImportSummary {
+  reviewId?: string;
+  skippedMatches: number;
+  matches: Array<ImportFlight & {
+    date: string;
+    rowNumber: number;
+    existing: Array<ImportFlight & { source: string }>;
+    existingCount: number;
+  }>;
   detectedFormat: "foreflight" | "myflightbook" | "logten" | "garmin" | "generic";
   dryRun: boolean;
   totalRowsParsed: number;
@@ -418,6 +440,7 @@ export interface FlightLogImportSummary {
   errorCount: number;
   errors: Array<{ rowNumber: number; message: string }>;
   preview: Array<{
+    rowNumber: number;
     date: string;
     tailNumber: string | null;
     route: string | null;
@@ -954,8 +977,8 @@ export function usePendingFlightLogSignatures(opts?: { enabled?: boolean }) {
 function useInvalidateFlightLog() {
   const qc = useQueryClient();
   return () => {
-    void qc.invalidateQueries({ queryKey: ["flight-log"] });
     void qc.invalidateQueries({ queryKey: ["faa-goal"] });
+    return qc.invalidateQueries({ queryKey: ["flight-log"] });
   };
 }
 
@@ -1007,7 +1030,7 @@ export function useDeleteFlightLogEntry() {
 export function useImportFlightLogCsv() {
   const invalidate = useInvalidateFlightLog();
   return useMutation({
-    mutationFn: (payload: { csv: string; dryRun?: boolean }) =>
+    mutationFn: (payload: { csv: string; dryRun?: boolean; reviewId?: string; decisions?: ImportDecisions }) =>
       api<FlightLogImportSummary>("/me/flight-log/import", { method: "POST", body: payload }),
     onSuccess: (res) => {
       if (!res.dryRun && res.importedCount > 0) invalidate();

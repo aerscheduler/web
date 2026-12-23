@@ -36,15 +36,11 @@ function statusBadge(status: FaaCurrencyStatus) {
 
 function fmtYmd(ymd: string | null): string {
   if (!ymd) return "None logged";
-  return formatDate(`${ymd}T12:00:00.000Z`, "MMM d, yyyy");
+  return formatDate(ymd, "MMM d, yyyy");
 }
 
 export function FaaCurrencyPanel({ currency }: { currency: FaaCurrencySnapshot }) {
-  const dayPct = Math.min(100, Math.round((currency.dayVfr.count / currency.dayVfr.required) * 100));
-  const nightPct = Math.min(
-    100,
-    Math.round((currency.nightVfr.count / currency.nightVfr.required) * 100)
-  );
+  const classes = currency.passengerClasses ?? [{ ...currency, categoryClass: "", label: "Passengers" }];
   const ifrApproachPct = Math.min(
     100,
     Math.round((currency.ifr.approaches / currency.ifr.requiredApproaches) * 100)
@@ -52,61 +48,47 @@ export function FaaCurrencyPanel({ currency }: { currency: FaaCurrencySnapshot }
 
   return (
     <div className="space-y-4">
+      <p className="text-sm text-muted-foreground">
+        Passenger estimates use the lower count of logged takeoffs and full-stop landings in each class.
+        Check entries marked Other to assign a class. Verify aircraft type and operating conditions before flying.
+      </p>
+      {classes.length === 0 && <p>Log an aircraft flight to see passenger estimates by class.</p>}
+      {classes.map(({ categoryClass, label, dayVfr, nightVfr }) => (
+        <section key={categoryClass} className="space-y-2" aria-label={label}>
+          <h3 className="text-base font-semibold">{categoryClass && categoryClass + " · "}{label}</h3>
+          <div className="grid gap-4 md:grid-cols-2">
+            {([dayVfr, nightVfr]).map((item, index) => {
+              const Icon = index ? Moon : Sun;
+              return (
+                <Card key={index}>
+                  <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0 pb-3">
+                    <div className="space-y-1">
+                      <CardTitle className="flex items-center gap-2 text-base">
+                        <Icon className="size-4 text-primary" />
+                        {index ? "Night" : "Day"} VFR Passenger
+                      </CardTitle>
+                      <CardDescription>{item.citation} · Last 90 days</CardDescription>
+                    </div>
+                    {statusBadge(item.status)}
+                  </CardHeader>
+                  <CardContent className="space-y-3">
+                    <div className="flex flex-wrap items-baseline justify-between gap-1 text-sm">
+                      <span className="font-medium tabular-nums">
+                        {item.count} / {item.required} takeoffs & full stops
+                      </span>
+                      <span className="text-xs text-muted-foreground">
+                        {item.expiresAt ? `Expires ${fmtYmd(item.expiresAt)}` : `Need ${item.remaining} more logged`}
+                      </span>
+                    </div>
+                    <Progress value={Math.min(100, item.count / item.required * 100)} className="h-2" />
+                  </CardContent>
+                </Card>
+              );
+            })}
+          </div>
+        </section>
+      ))}
       <div className="grid gap-4 md:grid-cols-2">
-        {/* Day VFR */}
-        <Card>
-          <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0 pb-3">
-            <div className="space-y-1">
-              <CardTitle className="flex items-center gap-2 text-base">
-                <Sun className="size-4 text-primary" /> Day VFR Passenger
-              </CardTitle>
-              <CardDescription>{currency.dayVfr.citation} · 3 takeoffs & landings in 90 days</CardDescription>
-            </div>
-            {statusBadge(currency.dayVfr.status)}
-          </CardHeader>
-          <CardContent className="space-y-3">
-            <div className="flex items-baseline justify-between text-sm">
-              <span className="font-medium tabular-nums">
-                {currency.dayVfr.count} / {currency.dayVfr.required} landings
-              </span>
-              <span className="text-xs text-muted-foreground">
-                {currency.dayVfr.expiresAt
-                  ? `Expires ${fmtYmd(currency.dayVfr.expiresAt)}`
-                  : `Need ${currency.dayVfr.remaining} more to carry passengers`}
-              </span>
-            </div>
-            <Progress value={dayPct} className="h-2" />
-          </CardContent>
-        </Card>
-
-        {/* Night VFR */}
-        <Card>
-          <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0 pb-3">
-            <div className="space-y-1">
-              <CardTitle className="flex items-center gap-2 text-base">
-                <Moon className="size-4 text-primary" /> Night VFR Passenger
-              </CardTitle>
-              <CardDescription>
-                {currency.nightVfr.citation} · 3 full-stop night takeoffs & landings in 90 days
-              </CardDescription>
-            </div>
-            {statusBadge(currency.nightVfr.status)}
-          </CardHeader>
-          <CardContent className="space-y-3">
-            <div className="flex items-baseline justify-between text-sm">
-              <span className="font-medium tabular-nums">
-                {currency.nightVfr.count} / {currency.nightVfr.required} night FS landings
-              </span>
-              <span className="text-xs text-muted-foreground">
-                {currency.nightVfr.expiresAt
-                  ? `Expires ${fmtYmd(currency.nightVfr.expiresAt)}`
-                  : `Need ${currency.nightVfr.remaining} more full-stop night landings`}
-              </span>
-            </div>
-            <Progress value={nightPct} className="h-2" />
-          </CardContent>
-        </Card>
-
         {/* IFR Currency */}
         <Card>
           <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0 pb-3">

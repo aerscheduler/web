@@ -45,6 +45,7 @@ export function ResponsiveModal({
   children,
   footer,
   size = "md",
+  dismissible = true,
   className,
   dataDocShot,
   onOpenAutoFocus,
@@ -60,6 +61,8 @@ export function ResponsiveModal({
   /** Sticky action row under the scrollable body. Omit when actions live in `children`. */
   footer?: React.ReactNode;
   size?: ResponsiveModalSize;
+  /** Disable close, swipe and outside dismissal while saving. */
+  dismissible?: boolean;
   className?: string;
   /** Lands on the dialog surface for the docs screenshot pipeline. */
   dataDocShot?: string;
@@ -75,10 +78,13 @@ export function ResponsiveModal({
   onOpenAutoFocus?: (event: Event) => void;
 }) {
   const isMobile = useIsMobile();
+  const changeOpen = (next: boolean) => {
+    if (next || dismissible) onOpenChange(next);
+  };
 
   if (isMobile) {
     return (
-      <Drawer open={open} onOpenChange={onOpenChange}>
+      <Drawer open={open} onOpenChange={changeOpen} dismissible={dismissible}>
         <DrawerContent
           className={cn("max-h-[90vh]", className)}
           data-doc-shot={dataDocShot}
@@ -105,8 +111,9 @@ export function ResponsiveModal({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={changeOpen}>
       <DialogContent
+        showCloseButton={dismissible}
         data-doc-shot={dataDocShot}
         onOpenAutoFocus={onOpenAutoFocus}
         className={cn(

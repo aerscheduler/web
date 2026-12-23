@@ -46,6 +46,17 @@ export type DocsTopic = {
  * on screen when they go looking for the entry.
  */
 export const DOCS_TOPICS = {
+  "logbook-matches": {
+    title: "Possible matches",
+    summary: "Skip the row if it is already logged. Import both only for separate flights, even when they share an aircraft and date.",
+    href: "scheduling/personal-flight-log-and-foreflight-export",
+  },
+  "logbook-currency": {
+    title: "Currency estimates",
+    summary: "Each aircraft class has its own day and night estimates across schools. Check the underlying entries and aircraft category before relying on them.",
+    href: "scheduling/personal-flight-log-and-foreflight-export",
+  },
+
   /* ── Maintenance reminders ─────────────────────────────────────────────── */
 
   "reminder-steps": {

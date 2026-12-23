@@ -1,3 +1,5 @@
+import { LogbookActions } from "@/components/logbook/logbook-actions";
+import { needsSignature } from "@/lib/logbook-actions";
 import { useMemo, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import {
@@ -231,7 +233,9 @@ function entryRow(
         {entry.signature?.signedAt ? (
           <ListTag className="text-emerald-700 dark:text-emerald-400">Signed</ListTag>
         ) : entry.signature?.requestedAt ? (
-          <ListTag>Sig pending</ListTag>
+          <ListTag>Signature pending</ListTag>
+        ) : needsSignature(entry) ? (
+          <ListTag className="text-amber-700 dark:text-amber-400">Needs CFI signature</ListTag>
         ) : null}
         {entry.isFlightReview ? <ListTag>BFR</ListTag> : null}
         {entry.isIpc ? <ListTag>IPC</ListTag> : null}
@@ -801,6 +805,7 @@ function MyFlightLogPage() {
           ) : (
             /* Default tab: Flights */
             <>
+              {logQ.data && !logQ.isError && <LogbookActions log={logQ.data} schoolOnly={scope === "org"} />}
               {!logQ.isError && !isEmpty && (
                 <MetricRow>
                   <MetricTile
@@ -808,7 +813,7 @@ function MyFlightLogPage() {
                     value={summary ? `${formatTenthsHours(summary.totalTenths)} hr` : "0.0 hr"}
                     hint={
                       summary
-                        ? `${summary.flightCount} ${summary.flightCount === 1 ? "flight" : "flights"}${
+                        ? `${summary.flightCount} ${summary.flightCount === 1 ? "entry" : "entries"}${
                             summary.signedCount > 0 ? ` · ${summary.signedCount} CFI signed` : ""
                           }`
                         : undefined
@@ -817,22 +822,20 @@ function MyFlightLogPage() {
                     loading={logQ.isPending}
                   />
                   <MetricTile
-                    label="PIC / Solo"
+                    label="Pilot in command"
                     value={
                       summary
-                        ? `${formatTenthsHours(Math.max(summary.picTenths, summary.soloTenths))} hr`
+                        ? `${formatTenthsHours(summary.picTenths)} hr`
                         : "0.0 hr"
                     }
                     hint={
-                      summary && summary.crossCountryTenths > 0
-                        ? `${formatTenthsHours(summary.crossCountryTenths)} hr cross-country`
-                        : "PIC and solo hours"
+                      summary ? `${formatTenthsHours(summary.soloTenths)} hr solo · ${formatTenthsHours(summary.crossCountryTenths)} hr cross-country` : undefined
                     }
                     icon={UserCheck}
                     loading={logQ.isPending}
                   />
                   <MetricTile
-                    label="Dual / Instrument"
+                    label="Dual instruction"
                     value={summary ? `${formatTenthsHours(summary.dualTenths)} hr` : "0.0 hr"}
                     hint={
                       summary

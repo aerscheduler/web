@@ -6,6 +6,11 @@
         "defaults": { "caseSensitive": false },
         "components": [
           {
+            "/": "/signup",
+            "exclude": true,
+            "comment": "Keep web signup and its personal logbook option in the browser."
+          },
+          {
             "/": "/auth",
             "exclude": true,
             "comment": "Bare /auth with no trailing slash: /auth/* does NOT match it, so without this it would fall through to the catch-all below."

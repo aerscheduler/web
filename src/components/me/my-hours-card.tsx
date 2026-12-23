@@ -1,3 +1,4 @@
+import { LogbookActions } from "@/components/logbook/logbook-actions";
 import { useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { ArrowRight, BookOpen, Download, Loader2, Plane } from "lucide-react";
@@ -16,7 +17,11 @@ export function MyHoursCard({ className }: { className?: string }) {
   const [exporting, setExporting] = useState(false);
 
   const summary = q.data?.summary;
-  const byAircraft = q.data?.byAircraft ?? [];
+  const hoursByTail = new Map<string, number>();
+  for (const ac of q.data?.byAircraft ?? []) {
+    hoursByTail.set(ac.tailNumber, (hoursByTail.get(ac.tailNumber) ?? 0) + ac.totalTenths);
+  }
+  const byAircraft = [...hoursByTail].sort((a,b) => b[1] - a[1]);
   const entries = q.data?.entries ?? [];
 
   async function handleExportForeFlight() {
@@ -47,7 +52,8 @@ export function MyHoursCard({ className }: { className?: string }) {
         </Link>
       </CardHeader>
 
-      <CardContent className="pt-0">
+      <CardContent className="space-y-4 pt-0">
+        {q.data && !q.isError && <LogbookActions log={q.data} home />}
         {q.isPending ? (
           <div className="space-y-3">
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -66,7 +72,7 @@ export function MyHoursCard({ className }: { className?: string }) {
           </p>
         ) : !summary || summary.flightCount === 0 ? (
           <div className="rounded-lg border border-dashed bg-muted/30 p-4">
-            <p className="text-sm font-medium">Your personal flight log starts after your first flight</p>
+            <p className="text-sm font-medium">School flights appear automatically</p>
             <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
               Once a flight is closed out with Hobbs or tach times, your total hours, aircraft
               breakdown, and one-click ForeFlight CSV export will appear here automatically.
@@ -111,14 +117,14 @@ export function MyHoursCard({ className }: { className?: string }) {
                 <span className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground">
                   <Plane className="size-3.5" aria-hidden /> Top aircraft:
                 </span>
-                {byAircraft.slice(0, 3).map((ac) => (
+                {byAircraft.slice(0, 3).map(([tail, total]) => (
                   <span
-                    key={ac.resourceId}
+                    key={tail}
                     className="inline-flex items-center gap-1.5 rounded-full border bg-muted/40 px-2.5 py-0.5 text-xs font-medium tabular-nums"
                   >
-                    <span>{ac.tailNumber}</span>
+                    <span>{tail}</span>
                     <span className="text-muted-foreground">
-                      {formatTenthsHours(ac.totalTenths)} hr
+                      {formatTenthsHours(total)} hr
                     </span>
                   </span>
                 ))}

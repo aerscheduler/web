@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
 const SOCIAL_OUTLINE = "h-11 w-full border-foreground/40 dark:border-foreground/40";
 
 /** "Continue with Google", opens the Google chooser, then routes into the app. */
-export function GoogleButton({ label = "Continue with Google" }: { label?: string }) {
+export function GoogleButton({ label = "Continue with Google", onAuthenticated }: { label?: string; onAuthenticated?: () => void }) {
   const { googleLogin } = useAuth();
   const navigate = useNavigate();
   const [busy, setBusy] = React.useState(false);
@@ -21,6 +21,7 @@ export function GoogleButton({ label = "Continue with Google" }: { label?: strin
     setBusy(true);
     try {
       await googleLogin();
+      onAuthenticated?.();
       await navigate({ to: postLoginPath() });
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Google sign-in failed.";
@@ -53,7 +54,7 @@ export function GoogleButton({ label = "Continue with Google" }: { label?: strin
 }
 
 /** "Continue with Apple", opens the Apple popup, then routes into the app. Hidden if disabled. */
-export function AppleButton({ label = "Continue with Apple" }: { label?: string }) {
+export function AppleButton({ label = "Continue with Apple", onAuthenticated }: { label?: string; onAuthenticated?: () => void }) {
   const { appleLogin } = useAuth();
   const navigate = useNavigate();
   const [busy, setBusy] = React.useState(false);
@@ -66,6 +67,7 @@ export function AppleButton({ label = "Continue with Apple" }: { label?: string 
     setBusy(true);
     try {
       await appleLogin();
+      onAuthenticated?.();
       await navigate({ to: postLoginPath() });
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Apple sign-in failed.";
@@ -114,14 +116,16 @@ export function OrDivider() {
 export function AuthSocials({
   googleLabel = "Google",
   appleLabel = "Apple",
+  onAuthenticated,
 }: {
   googleLabel?: string;
   appleLabel?: string;
+  onAuthenticated?: () => void;
 }) {
   return (
     <div className={cn("grid gap-3", APPLE_ENABLED && "sm:grid-cols-2")}>
-      <GoogleButton label={googleLabel} />
-      <AppleButton label={appleLabel} />
+      <GoogleButton label={googleLabel} onAuthenticated={onAuthenticated} />
+      <AppleButton label={appleLabel} onAuthenticated={onAuthenticated} />
     </div>
   );
 }

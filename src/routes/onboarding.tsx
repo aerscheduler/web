@@ -256,7 +256,7 @@ function PersonaRouter({ onPick }: { onPick: (p: Persona) => void }) {
     <Shell wide>
       <Step
         title="What brings you to AerScheduler?"
-        sub="Join an organization with a code, or start your own operation. This picks the path, not a preference you can flip later."
+        sub="Start a free personal logbook, join an organization with a code, or set up your own operation."
       >
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {shopFirst ? <div className="sm:col-span-2 lg:col-span-3 [&>button]:w-full">{shopCard}</div> : null}
@@ -269,7 +269,7 @@ function PersonaRouter({ onPick }: { onPick: (p: Persona) => void }) {
           <PersonaCard
             graphic={AircraftEmptyGraphic}
             title="I'm tracking my personal flight log"
-            blurb="Log personal flights, import ForeFlight or MyFlightbook CSVs, and track FAA currency and IACRA 8710 totals. No school required."
+            blurb="Free for individual pilots. Log flights, import your history and check currency estimates. No school required."
             onClick={() => onPick("pilot")}
           />
           <PersonaCard

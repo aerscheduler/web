@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { createFileRoute, useNavigate, Link } from "@tanstack/react-router";
 import { Loader2 } from "lucide-react";
-import { useAuth } from "@/lib/auth";
+import { hasActiveOrg, postLoginPath, setPersonalPilotMode, useAuth } from "@/lib/auth";
 import { ApiError } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,10 +14,13 @@ import { trackAdConversion } from "@/lib/ads";
 import { attributionChannel } from "@/lib/attribution";
 
 export const Route = createFileRoute("/signup")({
+  validateSearch: (search: Record<string, unknown>): { src?: string } =>
+    typeof search.src === "string" ? { src: search.src } : {},
   component: SignupPage,
 });
 
 function SignupPage() {
+  const pilot = Route.useSearch().src === "logbook";
   const { register } = useAuth();
   const navigate = useNavigate();
   const [name, setName] = useState("");
@@ -25,6 +28,15 @@ function SignupPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  // Only set the preference after sign-in, scoped to this pilot. Keep email
+  // verification, existing school accounts and pending OAuth requests intact.
+  function selectLogbook() {
+    if (pilot && !hasActiveOrg()) {
+      setPersonalPilotMode(true);
+      track("onboarding_persona_selected", { persona: "pilot", channel: attributionChannel() });
+    }
+  }
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -39,7 +51,8 @@ function SignupPage() {
       // A PRIMARY conversion in Google Ads. Until this fired, smart bidding had nothing
       // to optimise toward on this side of the domain hop. See lib/ads.ts.
       trackAdConversion("signup_completed", { email: email.trim() });
-      await navigate({ to: "/onboarding" });
+      selectLogbook();
+      await navigate({ to: pilot ? postLoginPath() : "/onboarding" });
     } catch (err) {
       setError(
         err instanceof ApiError ? err.message : "Something went wrong. Please try again."
@@ -59,13 +72,15 @@ function SignupPage() {
         </>
       }
     >
-      <h1 className="text-[28px] font-semibold tracking-tight sm:text-[32px]">Create your account</h1>
+      <h1 className="text-[28px] font-semibold tracking-tight sm:text-[32px]">{pilot ? "Start your free pilot logbook" : "Create your account"}</h1>
       <p className="mt-2 text-[15px] leading-relaxed text-muted-foreground">
-        Two minutes to a bookable aircraft. 90 days free, no sales call.
+        {pilot
+          ? "Log flights or import your history. No flight school, subscription or credit card required."
+          : "Two minutes to a bookable aircraft. 90 days free, no sales call."}
       </p>
 
       <div className="mt-8">
-        <AuthSocials googleLabel="Google" appleLabel="Apple" />
+        <AuthSocials googleLabel="Google" appleLabel="Apple" onAuthenticated={selectLogbook} />
         <div className="mt-6">
           <OrDivider />
         </div>
@@ -85,7 +100,7 @@ function SignupPage() {
           />
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="email">Work email</Label>
+          <Label htmlFor="email">{pilot ? "Email" : "Work email"}</Label>
           <Input
             id="email"
             type="email"
@@ -120,7 +135,7 @@ function SignupPage() {
 
         <Button type="submit" size="lg" className={`w-full ${AUTH_CONTROL}`} disabled={busy}>
           {busy && <Loader2 className="size-4 animate-spin" />}
-          {busy ? "Creating account…" : "Create account"}
+          {busy ? "Creating account…" : pilot ? "Create free logbook" : "Create account"}
         </Button>
       </form>
 
